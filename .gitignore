@@ -1,0 +1,34 @@
+# Build output
+bin/
+obj/
+artifacts/
+publish/
+Releases/
+TestResults/
+*.nupkg
+*.snupkg
+*.vpk
+
+# IDE
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# Secrets and signing material - NEVER commit
+*.pfx
+*.p12
+*.snk
+*.pem
+*.key
+manifest-signing-key*
+.env
+.env.*
+secrets.json
+
+# Local state
+*.log
+*.binlog
+.DS_Store
+Thumbs.db

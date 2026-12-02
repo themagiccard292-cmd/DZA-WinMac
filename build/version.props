@@ -1,0 +1,12 @@
+<Project>
+  <!--
+    Single source of truth for the product version. The release pipeline overrides
+    DzaVersion on the command line (-p:DzaVersion=1.2.3-beta.1) so that the assembly
+    version, installer version, Git tag and update manifest always agree.
+  -->
+  <PropertyGroup>
+    <DzaVersion Condition="'$(DzaVersion)' == ''">0.1.0-dev.0</DzaVersion>
+    <Version>$(DzaVersion)</Version>
+    <InformationalVersion>$(DzaVersion)</InformationalVersion>
+  </PropertyGroup>
+</Project>
