@@ -195,7 +195,9 @@ internal sealed class ShellApp : IDisposable
                     Persist(c => c with { Taskbar = c.Taskbar with { Mode = next } });
                     Dialogs.Info("DZA WinMac", "The taskbar setting applies the next time you switch to macOS mode.");
                 }, Checked: _config.Taskbar.Mode == TaskbarMode.AutoHide),
-            new("Desktop sampling for glass (privacy: GPU only, never saved)", ToggleSampling, Checked: _config.Glass.DesktopSampling),
+            new("Glass: Maximum Fidelity (samples desktop; hidden from screenshots)", () => SetMode(RenderingMode.MaximumFidelity), Checked: _config.Glass.Mode == RenderingMode.MaximumFidelity),
+            new("Glass: Compatibility (no capture; screenshot-safe)", () => SetMode(RenderingMode.Compatibility), Checked: _config.Glass.Mode == RenderingMode.Compatibility),
+            new("Glass: Performance (lightweight; gaming/low-end)", () => SetMode(RenderingMode.Performance), Checked: _config.Glass.Mode == RenderingMode.Performance),
             new($"Appearance: {_config.Appearance.Mode} (click to change)", CycleAppearance),
             TrayMenuItem.Separator,
             new(UpdateMenuText(st), () => _ = _updates.CheckNowAsync()),
@@ -233,29 +235,26 @@ internal sealed class ShellApp : IDisposable
         _ => "Check for updates",
     };
 
-    private void ToggleSampling()
+    private void SetMode(RenderingMode mode)
     {
-        if (!_config.Glass.DesktopSampling)
+        if (mode == RenderingMode.MaximumFidelity && !_config.Glass.DesktopSampling)
         {
             const string Consent =
-                "Desktop sampling lets the glass bend and blur what is behind it.\n\n" +
+                "Maximum Fidelity lets the glass bend and blur what is really behind it.\n\n" +
                 "- Pixels are copied inside your graphics card only. They are never saved, recorded, uploaded or read by the CPU.\n" +
                 "- Protected (DRM) content stays protected, and the lock screen / UAC prompt are never captured.\n" +
-                "- It pauses automatically for full-screen apps.\n" +
-                "- Side effect: while it is on, the dock is hidden from screenshots and screen sharing.\n\n" +
+                "- It pauses automatically for full-screen apps and can be switched off any time.\n" +
+                "- LIMITATION: while it is on, the dock is hidden from screenshots, screen recordings and screen sharing.\n\n" +
                 "Turn it on?";
-            if (!Dialogs.Confirm("Desktop sampling", Consent))
+            if (!Dialogs.Confirm("Maximum Fidelity", Consent))
             {
                 Persist(c => c with { Glass = c.Glass with { DesktopSamplingPromptAnswered = true } });
                 return;
             }
+            Persist(c => c with { Glass = c.Glass with { DesktopSampling = true, DesktopSamplingPromptAnswered = true } });
         }
-        Persist(c => c with { Glass = c.Glass with { DesktopSampling = !c.Glass.DesktopSampling, DesktopSamplingPromptAnswered = true } });
+        Persist(c => c with { Glass = c.Glass with { Mode = mode } });
         _glass.ApplyConfig();
-        if (_controller.State == ShellState.Active)
-        {
-            Dialogs.Info("DZA WinMac", "Toggle macOS mode off and on to fully apply the sampling change to the screenshot setting.");
-        }
     }
 
     private void CycleAppearance()
@@ -298,6 +297,7 @@ internal sealed class ShellApp : IDisposable
         Dialogs.Info("DZA WinMac status",
             $"Version {BuildInfo.Version}\nState: {_controller.State}\n{_lastResult}\n\n" +
             $"GPU: {_glass.AdapterName}{(_glass.IsSoftwareRendering ? " (SOFTWARE - reduced quality)" : string.Empty)}\n" +
+            $"Glass: {_glass.CurrentPlan.Summary}\n" +
             $"Frames rendered: {_glass.FramesRendered}\nSampler: {_glass.SamplerStatus?.ToString() ?? "off"}\n\n" +
             $"Updates: {st.Phase}{(st.Message is null ? string.Empty : " - " + st.Message)}\n" +
             $"Data: {_paths.Root}");

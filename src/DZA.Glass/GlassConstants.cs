@@ -11,7 +11,7 @@ public struct TileArray
 }
 
 /// <summary>
-/// Mirrors the HLSL <c>GlassParams</c> constant buffer exactly (14 x float4 = 224 bytes). Fields are grouped
+/// Mirrors the HLSL <c>GlassParams</c> constant buffer exactly (15 x float4 = 240 bytes). Fields are grouped
 /// into 16-byte registers so there is no implicit HLSL packing to get wrong.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
@@ -35,8 +35,20 @@ public struct GlassConstants
     public float ShadowSize;
     public float Transparency;
     public TileArray Tiles;              // x = cx, y = cy, z = half size, w = hover
+    public float Complexity;             // 0 = Performance, 1 = Standard, 2 = Maximum (see GlassComplexity)
+    public float Pad0;
+    public float Pad1;
+    public float Pad2;
 
-    public const int SizeInBytes = 224;
+    public const int SizeInBytes = 240;
+}
+
+/// <summary>Shader cost tier. Performance: one backdrop tap, no dispersion; Standard: full look; Maximum adds reflections.</summary>
+public enum GlassComplexity
+{
+    Performance = 0,
+    Standard = 1,
+    Maximum = 2,
 }
 
 public enum BackdropMode

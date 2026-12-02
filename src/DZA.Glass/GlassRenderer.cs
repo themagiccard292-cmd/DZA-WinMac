@@ -29,6 +29,9 @@ public sealed class GlassRenderer : IDisposable
 
     public long FramesRendered { get; private set; }
 
+    /// <summary>0 = follow the display refresh rate. Otherwise cap animation frames per second (Performance mode).</summary>
+    public int FrameRateCap { get; set; }
+
     public void SetSampler(DesktopSampler? sampler)
     {
         lock (_gate)
@@ -101,6 +104,15 @@ public sealed class GlassRenderer : IDisposable
             if (needMore)
             {
                 PInvoke.DwmFlush();   // pace to the compositor: no busy loop, follows the display refresh rate
+                var cap = FrameRateCap;
+                if (cap > 0)
+                {
+                    var spare = (1.0 / cap) - (_clock.Elapsed.TotalSeconds - now);
+                    if (spare > 0.002)
+                    {
+                        Thread.Sleep(TimeSpan.FromSeconds(spare));
+                    }
+                }
                 _wake.Set();
             }
         }

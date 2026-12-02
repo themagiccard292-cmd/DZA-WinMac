@@ -31,6 +31,8 @@ cbuffer GlassParams : register(b0)
     float  shadowSize;      // shadow blur radius in pixels
     float  transparency;    // 0..1.5 scales how see-through the glass is
     float4 tiles[8];        // x = centre x, y = centre y, z = half size, w = hover amount 0..1
+    float  complexity;      // 0 = performance, 1 = standard, 2 = maximum
+    float3 _pad;
 };
 
 Texture2D    backdropTex  : register(t0);
@@ -83,6 +85,10 @@ float3 proceduralWallpaper(float2 uv)
 float3 blurredWallpaper(float2 screenPx, float lod)
 {
     float2 uv = screenPx / monitorSize;
+    if (complexity < 0.5)
+    {
+        return proceduralWallpaper(uv);   // performance tier: one tap, no blur
+    }
     float r = lod * 3.0;
     float3 acc = 0.0;
     [unroll] for (int y = -1; y <= 1; ++y)
@@ -143,9 +149,22 @@ float4 glassPanel(float2 p)
         float disp = refraction * bezel * 0.95 * lens;
         float lod = blurLod * lerp(0.30, 1.0, x);
         float2 off = n * disp;
-        col.r = sampleBackdrop(screen + off * (1.0 + dispersion), lod).r;
-        col.g = sampleBackdrop(screen + off,                       lod).g;
-        col.b = sampleBackdrop(screen + off * (1.0 - dispersion), lod).b;
+        if (complexity < 0.5)
+        {
+            col = sampleBackdrop(screen + off, lod);          // performance tier: no chromatic dispersion
+        }
+        else
+        {
+            col.r = sampleBackdrop(screen + off * (1.0 + dispersion), lod).r;
+            col.g = sampleBackdrop(screen + off,                       lod).g;
+            col.b = sampleBackdrop(screen + off * (1.0 - dispersion), lod).b;
+        }
+        if (complexity > 1.5)
+        {
+            // Maximum tier: a faint reflection of the surroundings near the rim (what the curved edge mirrors).
+            float3 refl = sampleBackdrop(screen - n * (bezel * 2.2 + 14.0), lod * 1.6);
+            col = lerp(col, refl, pow(1.0 - x, 3.0) * 0.28);
+        }
 
         // Adaptive tint: darker backdrops get a lighter veil and vice versa so contrast stays readable.
         float luma = dot(col, float3(0.299, 0.587, 0.114));

@@ -49,7 +49,7 @@ internal static class SelfTest
         Do("config-load", () =>
         {
             var r = new ConfigStore(paths.ConfigFile, paths.ConfigBackupDirectory, log).Load();
-            return $"{r.Status}; taskbar={r.Config.Taskbar.Mode}; sampling={r.Config.Glass.DesktopSampling}";
+            return $"{r.Status}; taskbar={r.Config.Taskbar.Mode}; mode={r.Config.Glass.Mode}; sampling-consent={r.Config.Glass.DesktopSampling}";
         });
         Do("monitors", () =>
         {

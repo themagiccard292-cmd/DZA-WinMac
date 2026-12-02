@@ -14,7 +14,11 @@ public enum TaskbarMode
     Compatibility,
 }
 
-public enum GlassQuality { Reduced, Balanced, High }
+/// <summary>
+/// How the glass is rendered. MaximumFidelity samples the real desktop (excluded from screenshots/screen sharing),
+/// Compatibility never reads desktop pixels and stays visible in captures, Performance is the lightest.
+/// </summary>
+public enum RenderingMode { MaximumFidelity, Compatibility, Performance }
 
 public enum UpdateChannel { Stable, Beta, Developer }
 
@@ -49,11 +53,16 @@ public sealed record TaskbarConfig
 
 public sealed record GlassConfig
 {
-    public GlassQuality Quality { get; init; } = GlassQuality.Balanced;
+    /// <summary>Default is Compatibility: no pixel capture, and the glass shows up in screenshots and screen shares.</summary>
+    public RenderingMode Mode { get; init; } = RenderingMode.Compatibility;
+
+    /// <summary>True when the effective settings read desktop pixels (needs Maximum Fidelity AND the user's consent).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool UsesDesktopSampling => Mode == RenderingMode.MaximumFidelity && DesktopSampling;
 
     /// <summary>
-    /// Privacy toggle. When false, glass never samples the real desktop; it uses the app's own
-    /// wallpaper or a blur/tint fallback. Default is OFF until the user opts in.
+    /// Consent to desktop sampling in Maximum Fidelity mode. When false, glass never samples the real
+    /// desktop whatever the mode. Default is OFF until the user opts in.
     /// </summary>
     public bool DesktopSampling { get; init; }
 

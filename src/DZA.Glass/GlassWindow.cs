@@ -14,7 +14,8 @@ namespace DZA.Glass;
 public sealed record GlassWindowOptions(
     int X, int Y, int Width, int Height,
     int MonitorLeft, int MonitorTop, int MonitorWidth, int MonitorHeight,
-    BackdropMode Backdrop, bool ExcludeFromCapture, float RefractionStrength, float BlurStrength, float Transparency);
+    BackdropMode Backdrop, bool ExcludeFromCapture, float RefractionStrength, float BlurStrength, float Transparency,
+    GlassComplexity Complexity = GlassComplexity.Maximum);
 
 /// <summary>
 /// A borderless, non-activating, per-pixel-transparent window presented through DirectComposition. It is OUR
@@ -70,6 +71,22 @@ public sealed class GlassWindow : NativeWindow
     public bool IsVisible => _visible;
     public bool Dark { get => _dark; set { _dark = value; } }
     public BackdropMode Backdrop { get => _options.Backdrop; set { lock (_renderLock) { _options = _options with { Backdrop = value }; } } }
+
+    public GlassComplexity Complexity { get => _options.Complexity; set { lock (_renderLock) { _options = _options with { Complexity = value }; } } }
+
+    /// <summary>Changes whether our window is hidden from screenshots/screen sharing and desktop capture.</summary>
+    public void SetExcludeFromCapture(bool exclude)
+    {
+        lock (_renderLock)
+        {
+            _options = _options with { ExcludeFromCapture = exclude };
+        }
+        if (!PInvoke.SetWindowDisplayAffinity(Handle,
+                exclude ? WINDOW_DISPLAY_AFFINITY.WDA_EXCLUDEFROMCAPTURE : WINDOW_DISPLAY_AFFINITY.WDA_NONE))
+        {
+            _log.Warn("glass", $"SetWindowDisplayAffinity failed (Win32 error {Marshal.GetLastWin32Error()}).");
+        }
+    }
 
     /// <summary>Raised on the UI thread when a frame is needed (pointer activity).</summary>
     public event Action? FrameRequested;
@@ -146,6 +163,11 @@ public sealed class GlassWindow : NativeWindow
             c.BlurLod = 2.5f * _options.BlurStrength;
             c.Transparency = _options.Transparency;
             c.BackdropMode = (float)mode;
+            c.Complexity = (float)_options.Complexity;
+            if (_options.Complexity == GlassComplexity.Performance)
+            {
+                c.Dispersion = 0f;
+            }
 
             var ctx = _device.Context;
             ctx.UpdateSubresource(in c, _pipeline.Constants);

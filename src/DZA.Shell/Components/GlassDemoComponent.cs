@@ -1,5 +1,6 @@
 using DZA.Core.Configuration;
 using DZA.Core.Lifecycle;
+using DZA.Core.Rendering;
 using DZA.Core.Logging;
 using DZA.Glass;
 using DZA.Platform.Win32.Display;
@@ -23,7 +24,6 @@ public sealed class GlassDemoComponent(
     private DesktopSampler? _sampler;
     private ForegroundWatcher? _foreground;
     private bool _suspended;
-    private bool _wantSampler;
 
     public string Name => "Glass Dock (demo)";
     public bool IsCritical => true;
@@ -37,7 +37,9 @@ public sealed class GlassDemoComponent(
 
     public Task DisableAsync(CancellationToken cancellationToken) => OnUi(DestroyAll);
 
-    /// <summary>Applies appearance/backdrop changes without recreating anything.</summary>
+    public RenderPlan CurrentPlan { get; private set; } = RenderPlan.Resolve(new GlassConfig(), false);
+
+    /// <summary>Applies appearance/mode changes without recreating anything.</summary>
     public void ApplyConfig()
     {
         host.Post(() =>
@@ -46,14 +48,8 @@ public sealed class GlassDemoComponent(
             {
                 return;
             }
-            var cfg = config();
-            _window.Dark = IsDark(cfg);
-            var wantSampler = cfg.Glass.DesktopSampling && cfg.Glass.Quality != GlassQuality.Reduced;
-            if (wantSampler != _wantSampler)
-            {
-                ConfigureSampler(wantSampler);
-            }
-            _window.Backdrop = ChooseBackdrop(cfg);
+            _window.Dark = IsDark(config());
+            ApplyPlan();
             _renderer?.RequestFrame();
         });
     }
@@ -65,13 +61,59 @@ public sealed class GlassDemoComponent(
         _ => SystemTheme.IsDarkModePreferred(),
     };
 
-    private BackdropMode ChooseBackdrop(AppConfig cfg)
+    private static BackdropMode ToBackdrop(BackdropKind k) => k switch
     {
-        if (cfg.Glass.Quality == GlassQuality.Reduced || (_device?.IsSoftware ?? false))
+        BackdropKind.DesktopSample => BackdropMode.DesktopSample,
+        BackdropKind.ReducedTint => BackdropMode.ReducedTint,
+        _ => BackdropMode.OwnWallpaper,
+    };
+
+    private static GlassComplexity ToComplexity(ShaderTier t) => t switch
+    {
+        ShaderTier.Performance => GlassComplexity.Performance,
+        ShaderTier.Standard => GlassComplexity.Standard,
+        _ => GlassComplexity.Maximum,
+    };
+
+    /// <summary>Makes the window, sampler and renderer match the plan for the current settings. UI thread.</summary>
+    private void ApplyPlan()
+    {
+        if (_window is null || _device is null)
         {
-            return BackdropMode.ReducedTint;
+            return;
         }
-        return _sampler is not null ? BackdropMode.DesktopSample : BackdropMode.OwnWallpaper;
+        var plan = RenderPlan.Resolve(config().Glass, _device.IsSoftware);
+        CurrentPlan = plan;
+
+        if (plan.SampleDesktop && _sampler is null && !_suspended)
+        {
+            // Hide our window from capture BEFORE the first frame is taken, so we never sample ourselves.
+            _window.SetExcludeFromCapture(true);
+            var monitor = MonitorEnumerator.Primary();
+            if (monitor is not null)
+            {
+                StartSampler(monitor.Handle);
+            }
+        }
+        else if (!plan.SampleDesktop && _sampler is not null)
+        {
+            _renderer?.SetSampler(null);
+            _sampler.Stop();
+            _sampler.Dispose();
+            _sampler = null;
+        }
+
+        if (!plan.ExcludeFromCapture)
+        {
+            _window.SetExcludeFromCapture(false);   // only after sampling has stopped
+        }
+        _window.Complexity = ToComplexity(plan.Tier);
+        _window.Backdrop = ToBackdrop(plan.Backdrop);
+        if (_renderer is not null)
+        {
+            _renderer.FrameRateCap = plan.FrameRateCap;
+        }
+        log.Info("glass", plan.Summary);
     }
 
     private void CreateAll()
@@ -89,20 +131,16 @@ public sealed class GlassDemoComponent(
         var y = monitor.Bounds.Bottom - h - margin;
         _content = new DockDemoContent(w, h, scale);
 
-        _wantSampler = cfg.Glass.DesktopSampling && cfg.Glass.Quality != GlassQuality.Reduced && !_device.IsSoftware;
+        var plan = RenderPlan.Resolve(cfg.Glass, _device.IsSoftware);
         var options = new GlassWindowOptions(x, y, w, h,
             monitor.Bounds.Left, monitor.Bounds.Top, monitor.Bounds.Width, monitor.Bounds.Height,
-            _wantSampler ? BackdropMode.DesktopSample : ChooseBackdrop(cfg),
-            ExcludeFromCapture: _wantSampler,
-            (float)cfg.Glass.RefractionStrength, (float)cfg.Glass.BlurStrength, (float)cfg.Glass.Transparency);
+            ToBackdrop(plan.Backdrop), ExcludeFromCapture: plan.ExcludeFromCapture,
+            (float)cfg.Glass.RefractionStrength, (float)cfg.Glass.BlurStrength, (float)cfg.Glass.Transparency,
+            ToComplexity(plan.Tier));
 
         _window = new GlassWindow(_device, _pipeline, _content, options, IsDark(cfg), log);
         _renderer.Add(_window);
-        if (_wantSampler)
-        {
-            StartSampler(monitor.Handle);
-        }
-        _window.Backdrop = ChooseBackdrop(cfg);
+        ApplyPlan();   // starts the sampler (after the capture exclusion is in place) when the plan calls for it
         _window.Show();
 
         _foreground = new ForegroundWatcher();
@@ -116,27 +154,6 @@ public sealed class GlassDemoComponent(
         _sampler = new DesktopSampler(_device!, monitor, () => _renderer?.RequestFrame(), TimeSpan.FromMilliseconds(33), log);
         _renderer!.SetSampler(_sampler);
         _sampler.Start();
-    }
-
-    private void ConfigureSampler(bool enable)
-    {
-        _wantSampler = enable;
-        if (enable && _sampler is null && _device is not null && !_suspended)
-        {
-            var monitor = MonitorEnumerator.Primary();
-            if (monitor is not null)
-            {
-                StartSampler(monitor.Handle);
-            }
-        }
-        else if (!enable && _sampler is not null)
-        {
-            _renderer?.SetSampler(null);
-            _sampler.Stop();
-            _sampler.Dispose();
-            _sampler = null;
-        }
-        _window?.Backdrop = ChooseBackdrop(config());
     }
 
     private void UpdateSuspension()
