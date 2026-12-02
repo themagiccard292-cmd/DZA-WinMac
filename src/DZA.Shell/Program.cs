@@ -15,6 +15,13 @@ internal static class Program
     {
         // Velopack must run first: it handles install/update/uninstall hooks and exits when invoked by the installer.
         // Before an update or uninstall we undo anything we changed, so Windows is never left modified.
+        // Test hook for the automated rollback test: only honoured when explicitly allowed by the test harness.
+        if (Environment.GetEnvironmentVariable("DZA_ALLOW_FAULT_INJECTION") == "1" &&
+            File.Exists(Path.Combine(AppContext.BaseDirectory, "fault-crash-on-start.txt")))
+        {
+            Environment.FailFast("Injected start-up crash (rollback test).");
+        }
+
         VelopackApp.Build()
             .OnBeforeUpdateFastCallback(_ => RestoreEverythingQuietly())
             .OnBeforeUninstallFastCallback(_ => RestoreEverythingQuietly())
@@ -61,7 +68,8 @@ internal static class Program
 
             var smokeIndex = Array.IndexOf(args, "--smoke");
             var smokeDir = smokeIndex >= 0 && smokeIndex + 1 < args.Length ? args[smokeIndex + 1] : null;
-            using var app = new ShellApp(paths, log, args.Contains("--safe-mode"), verdict, smokeDir);
+            var outcome = UpdateLifecycle.EvaluateAtStartup(paths, log, health, () => recovery);
+            using var app = new ShellApp(paths, log, args.Contains("--safe-mode") || outcome.SafeMode, verdict, smokeDir, outcome.Notice);
             return app.Run();
         }
         catch (Exception ex)

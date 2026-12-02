@@ -75,6 +75,16 @@ public sealed class StartupHealthTracker(string path, Func<DateTimeOffset>? cloc
         Save(state with { UnhealthyStarts = 0, LastStartHealthy = true });
     }
 
+    /// <summary>Remembers a version that had to be rolled back so it is not offered again automatically.</summary>
+    public void MarkBad(string version)
+    {
+        var state = Load();
+        if (!state.BadVersions.Contains(version))
+        {
+            Save(state with { BadVersions = [.. state.BadVersions, version] });
+        }
+    }
+
     public bool IsKnownBad(string version) => Load().BadVersions.Contains(version);
 
     public StartupHealthState Load()

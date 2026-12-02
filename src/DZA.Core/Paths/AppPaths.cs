@@ -23,6 +23,9 @@ public sealed class AppPaths
     public string UpdateStateFile => Path.Combine(Root, "state", "update-state.json");
     public string HealthFile => Path.Combine(Root, "state", "startup-health.json");
     public string DiagnosticsDirectory => Path.Combine(Root, "diagnostics");
+    public string UpdateTransactionFile => Path.Combine(Root, "state", "update-transaction.json");
+    public string KnownGoodDirectory => Path.Combine(Root, "state", "known-good");
+    public string GuardDirectory => Path.Combine(Root, "state", "guard");
 
     public static AppPaths ForCurrentUser()
     {

@@ -32,12 +32,14 @@ internal sealed partial class ShellApp : IDisposable
     private readonly bool _canSaveConfig;
     private AppConfig _config;
     private System.Threading.Timer? _healthTimer;
+    private readonly DateTimeOffset _startedUtc = DateTimeOffset.UtcNow;
     private string _lastResult = "Windows mode (nothing active).";
 
-    public ShellApp(AppPaths paths, IDiagnosticLog log, bool safeMode, StartupVerdict verdict, string? smokeDirectory = null)
+    public ShellApp(AppPaths paths, IDiagnosticLog log, bool safeMode, StartupVerdict verdict, string? smokeDirectory = null, string? startupNotice = null)
     {
         _paths = paths;
         _smokeDirectory = smokeDirectory;
+        _startupNotice = startupNotice;
         _log = log;
         _safeMode = safeMode || verdict == StartupVerdict.CrashLoop;
         _journal = new ChangeJournal(paths.JournalFile, log);
@@ -71,6 +73,12 @@ internal sealed partial class ShellApp : IDisposable
             Config = () => _config.Update,
             IsUserBusy = FullscreenDetector.IsFullscreenOrPresenting,
             DataDirectory = paths.StateDirectory,
+            TransactionFile = paths.UpdateTransactionFile,
+            KnownGoodDirectory = paths.KnownGoodDirectory,
+            ConfigFile = paths.ConfigFile,
+            ConfigBackupDirectory = paths.ConfigBackupDirectory,
+            IsKnownBadVersion = _health.IsKnownBad,
+            OnBeforeApply = tx => UpdateLifecycle.LaunchGuard(paths, log, tx),
         }, log);
         _updates.StatusChanged += _ => _host.Post(RefreshTooltip);
         _updates.AutoInstallRequested += () => _host.Post(() => _ = InstallUpdateAsync());
@@ -78,6 +86,7 @@ internal sealed partial class ShellApp : IDisposable
     }
 
     private readonly bool _crashLoop;
+    private readonly string? _startupNotice;
 
     public int Run()
     {
@@ -93,6 +102,12 @@ internal sealed partial class ShellApp : IDisposable
             _log.Warn("hotkey", $"Toggle hotkey {toggle.Chord} unavailable (error {toggle.Win32Error}); use the tray menu.");
         }
 
+        if (_startupNotice is not null)
+        {
+            _lastResult = _startupNotice;
+            _log.Warn("startup", _startupNotice);
+            _host.Post(() => Dialogs.Info("DZA WinMac", _startupNotice));
+        }
         if (_crashLoop)
         {
             _lastResult = "Repeated failed starts were detected, so the environment was NOT started. Windows is untouched. Use 'Reset and try again' to retry.";
@@ -108,7 +123,7 @@ internal sealed partial class ShellApp : IDisposable
         }
 
         // Mark the launch healthy once it has run stably.
-        _healthTimer = new System.Threading.Timer(_ => _health.MarkHealthy(), null, TimeSpan.FromSeconds(60), Timeout.InfiniteTimeSpan);
+        _healthTimer = new System.Threading.Timer(_ => MarkHealthyAndCommit(), null, TimeSpan.FromSeconds(60), Timeout.InfiniteTimeSpan);
         _updates.Start();
         RefreshTooltip();
         return UiThread.Run();
@@ -151,8 +166,18 @@ internal sealed partial class ShellApp : IDisposable
         }).ConfigureAwait(true);
     }
 
+    private void MarkHealthyAndCommit()
+    {
+        _health.MarkHealthy();
+        UpdateLifecycle.CommitIfPending(_paths, _log);
+    }
+
     private async Task ShutdownAsync(bool quit)
     {
+        if (DateTimeOffset.UtcNow - _startedUtc > TimeSpan.FromSeconds(10))
+        {
+            MarkHealthyAndCommit();   // a clean exit after running a while counts as healthy (a crash never gets here)
+        }
         try
         {
             await _controller.DisableAsync().ConfigureAwait(true);

@@ -3,6 +3,7 @@ using DZA.Core.Input;
 using DZA.Core.Logging;
 using DZA.Core.Paths;
 using DZA.Core.Transactions;
+using DZA.Core.Update;
 using DZA.Platform.Win32.Shell;
 using DZA.Platform.Win32.Windowing;
 using Microsoft.Win32.SafeHandles;
@@ -34,6 +35,11 @@ internal static class Program
             if (args.Contains("--status"))
             {
                 return Status(journal);
+            }
+            var guardIndex = Array.IndexOf(args, "--guard-update");
+            if (guardIndex >= 0)
+            {
+                return Guard(paths, journal, coordinator, log);
             }
             var watchIndex = Array.IndexOf(args, "--watch");
             if (watchIndex >= 0 && watchIndex + 1 < args.Length && int.TryParse(args[watchIndex + 1], out var pid))
@@ -89,6 +95,130 @@ internal static class Program
         }
         Console.WriteLine("Some settings could not be confirmed restored. See the log in %LOCALAPPDATA%\\DZAWinMacData\\logs.");
         return 2;
+    }
+
+    /// <summary>
+    /// Independent update guard: started by the OLD version from a hard-linked copy of itself just before an update is
+    /// applied. If the NEW version never proves healthy (crashes before any of our code runs, or hangs), it restores the
+    /// Windows desktop and reinstalls the preserved known-good version through the installer's Update.exe. If that is not
+    /// possible it leaves Windows restored and records the failure so the next start stays in safe (Windows) mode.
+    /// </summary>
+    private static int Guard(AppPaths paths, ChangeJournal journal, RecoveryCoordinator coordinator, IDiagnosticLog log)
+    {
+        var store = new UpdateTransactionStore(paths.UpdateTransactionFile);
+        log.Info("guard", "Update guard started.");
+        while (true)
+        {
+            var tx = store.Load();
+            var installRoot = string.IsNullOrEmpty(tx?.UpdateExePath) ? null : Path.GetDirectoryName(tx.UpdateExePath);
+            var action = GuardPolicy.Decide(tx, DateTimeOffset.UtcNow, InstalledAppRunning(installRoot));
+            switch (action)
+            {
+                case GuardAction.Exit:
+                    log.Info("guard", "Update settled; guard exiting.");
+                    return 0;
+                case GuardAction.RollBack:
+                    return RollBack(store, tx!, paths, journal, coordinator, log);
+                default:
+                    Thread.Sleep(3000);
+                    break;
+            }
+        }
+    }
+
+    private static bool InstalledAppRunning(string? installRoot)
+    {
+        if (installRoot is null)
+        {
+            return false;
+        }
+        foreach (var p in Process.GetProcessesByName("DZAWinMac"))
+        {
+            try
+            {
+                var path = p.MainModule?.FileName;
+                if (path is not null && path.StartsWith(installRoot, StringComparison.OrdinalIgnoreCase) && !p.HasExited)
+                {
+                    return true;
+                }
+            }
+            catch (Exception)
+            {
+                // Access denied for another user's process: not ours.
+            }
+            finally
+            {
+                p.Dispose();
+            }
+        }
+        return false;
+    }
+
+    private static int RollBack(UpdateTransactionStore store, UpdateTransaction tx, AppPaths paths,
+        ChangeJournal journal, RecoveryCoordinator coordinator, IDiagnosticLog log)
+    {
+        log.Warn("guard", $"Version {tx.ToVersion} did not become healthy; rolling back to {tx.FromVersion}.");
+        foreach (var p in Process.GetProcessesByName("DZAWinMac"))
+        {
+            // Only our own, possibly hung, processes from the install folder.
+            try
+            {
+                var installRoot = Path.GetDirectoryName(tx.UpdateExePath);
+                if (installRoot is not null && p.MainModule?.FileName.StartsWith(installRoot, StringComparison.OrdinalIgnoreCase) == true)
+                {
+                    p.Kill();
+                }
+            }
+            catch (Exception)
+            {
+                // best effort
+            }
+            finally
+            {
+                p.Dispose();
+            }
+        }
+
+        // 1. The Windows desktop always comes first.
+        journal.Reload();
+        coordinator.RecoverIfNeeded(force: true);
+
+        // 2. Settings the old version understands.
+        ConfigSnapshots.RestoreForRollback(paths.ConfigFile, paths.ConfigBackupDirectory, tx.FromVersion, tx.ToVersion);
+
+        // 3. Reinstall the verified known-good package.
+        var known = new KnownGoodStore(paths.KnownGoodDirectory).TryGet();
+        var updateExe = tx.UpdateExePath;
+        if (known is null || !File.Exists(updateExe))
+        {
+            log.Error("guard", "No verified known-good package (or no installer) available; leaving Windows restored.");
+            store.Save(tx with { State = UpdateTxState.RollbackFailed, Reason = "Guard could not find a verified previous version." });
+            return 2;
+        }
+
+        var packages = Path.Combine(Path.GetDirectoryName(updateExe)!, "packages");
+        Directory.CreateDirectory(packages);
+        var staged = Path.Combine(packages, Path.GetFileName(known.FilePath));
+        File.Copy(known.FilePath, staged, overwrite: true);
+        store.Save(tx with { State = UpdateTxState.RollingBack, RollbackAttempts = tx.RollbackAttempts + 1, Reason = "Rolled back by the update guard." });
+
+        try
+        {
+            var psi = new ProcessStartInfo(updateExe) { UseShellExecute = false, CreateNoWindow = true };
+            psi.ArgumentList.Add("apply");
+            psi.ArgumentList.Add("--package");
+            psi.ArgumentList.Add(staged);
+            using var proc = Process.Start(psi);
+            proc?.WaitForExit(120_000);
+            log.Info("guard", $"Installer finished with exit code {proc?.ExitCode}.");
+            return proc?.ExitCode == 0 ? 0 : 2;
+        }
+        catch (Exception ex)
+        {
+            log.Error("guard", "Could not run the installer for the rollback.", ex);
+            store.Save(tx with { State = UpdateTxState.RollbackFailed, Reason = ex.Message });
+            return 2;
+        }
     }
 
     private static int Watch(int ownerPid, string? chordText, ChangeJournal journal, RecoveryCoordinator coordinator, IDiagnosticLog log)

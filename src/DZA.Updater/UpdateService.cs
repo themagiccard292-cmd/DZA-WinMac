@@ -155,6 +155,12 @@ public sealed class UpdateService : IDisposable
                 Publish(UpdatePhase.UpToDate, null, checkedNow: true);
                 return;
             }
+            if (_options.IsKnownBadVersion(manifest.Version))
+            {
+                Publish(UpdatePhase.UpToDate,
+                    $"Version {manifest.Version} previously failed on this PC and was rolled back; waiting for a newer release.", checkedNow: true);
+                return;
+            }
 
             _manager ??= CreateManager(cfg);
             if (!_manager.IsInstalled)
@@ -297,10 +303,49 @@ public sealed class UpdateService : IDisposable
             return;
         }
 
+        // 1. A verified way back must exist BEFORE anything is replaced.
+        var known = new KnownGoodStore(_options.KnownGoodDirectory);
+        var good = known.TryGet();
+        if (good is null || !string.Equals(good.Version, _options.CurrentVersion, StringComparison.OrdinalIgnoreCase))
+        {
+            var current = RollbackService.FindInstalledPackage(_options.CurrentVersion);
+            good = current is null ? null : known.Preserve(current, _options.CurrentVersion);
+        }
+        if (good is null)
+        {
+            _log.Warn("update", "No rollback copy of the running version is available; not installing automatically.");
+            Publish(UpdatePhase.Error, "The update was not installed because a safe rollback copy of this version could not be made. Reinstall from the Setup package to enable safe updates.", _pendingManifest?.Version);
+            return;
+        }
+
+        // 2. Keep the user's settings recoverable, then record the transaction BEFORE applying.
+        ConfigSnapshots.Take(_options.ConfigFile, _options.ConfigBackupDirectory, _options.CurrentVersion);
+        var store = new UpdateTransactionStore(_options.TransactionFile);
+        var tx = store.Save(new UpdateTransaction
+        {
+            FromVersion = _options.CurrentVersion,
+            ToVersion = _pendingManifest?.Version ?? _pending.TargetFullRelease.Version.ToString(),
+            State = UpdateTxState.Applying,
+            KnownGoodFile = Path.GetFileName(good.FilePath),
+            KnownGoodSha256 = good.Sha256,
+            UpdateExePath = RollbackService.UpdateExePath() ?? string.Empty,
+        });
+
         Publish(UpdatePhase.Installing, null, _pendingManifest?.Version);
         AppendHistory("installing", _pendingManifest?.Version);
-        await prepareForInstall().ConfigureAwait(false);
-        _manager.ApplyUpdatesAndRestart(_pending.TargetFullRelease, _options.RestartArguments);
+        try
+        {
+            await prepareForInstall().ConfigureAwait(false);
+            _options.OnBeforeApply?.Invoke(tx);
+            _manager.ApplyUpdatesAndRestart(_pending.TargetFullRelease, _options.RestartArguments);
+        }
+        catch (Exception ex)
+        {
+            // The installer never started: nothing changed, so there is nothing to roll back.
+            _log.Error("update", "Could not start the installer.", ex);
+            store.Clear();
+            Publish(UpdatePhase.Error, "The update could not be started; the current version is unchanged.", _pendingManifest?.Version);
+        }
     }
 
     private UpdateManager CreateManager(UpdateConfig cfg)

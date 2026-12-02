@@ -24,4 +24,16 @@ public sealed record UpdateServiceOptions
     /// <summary>Where revoked key ids are remembered.</summary>
     public required string RevokedKeysFile { get; init; }
     public string[] RestartArguments { get; init; } = ["--after-update"];
+
+    // Rollback support
+    public required string TransactionFile { get; init; }
+    public required string KnownGoodDirectory { get; init; }
+    public required string ConfigFile { get; init; }
+    public required string ConfigBackupDirectory { get; init; }
+
+    /// <summary>Versions that were rolled back before; they are not offered again automatically.</summary>
+    public Func<string, bool> IsKnownBadVersion { get; init; } = static _ => false;
+
+    /// <summary>Called right before the installer is asked to apply the update (the shell starts the independent guard here).</summary>
+    public Action<DZA.Core.Update.UpdateTransaction>? OnBeforeApply { get; init; }
 }
