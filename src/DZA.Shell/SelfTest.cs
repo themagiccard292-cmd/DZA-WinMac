@@ -21,7 +21,7 @@ internal static class SelfTest
 
     public sealed record Check(string Name, string Result, string Detail);
 
-    public static string Run(AppPaths paths, IDiagnosticLog log)
+    public static (string ReportPath, bool Failed) Run(AppPaths paths, IDiagnosticLog log)
     {
         var checks = new List<Check>();
         void Do(string name, Func<string> body)
@@ -87,6 +87,6 @@ internal static class SelfTest
         };
         var path = Path.Combine(paths.DiagnosticsDirectory, $"selftest-{DateTime.UtcNow:yyyyMMdd-HHmmss}.json");
         File.WriteAllText(path, JsonSerializer.Serialize(report, Json));
-        return path;
+        return (path, checks.Any(c => c.Result == "FAIL"));
     }
 }

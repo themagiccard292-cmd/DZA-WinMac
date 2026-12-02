@@ -30,9 +30,9 @@ internal static class Program
         {
             if (args.Contains("--selftest"))
             {
-                var path = SelfTest.Run(paths, log);
-                Console.WriteLine(path);
-                return 0;
+                var (path, failed) = SelfTest.Run(paths, log);
+                File.WriteAllText(Path.Combine(paths.DiagnosticsDirectory, "selftest-last.path"), path);
+                return failed ? 1 : 0;
             }
             if (args.Contains("--restore"))
             {

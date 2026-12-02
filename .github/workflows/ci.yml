@@ -70,9 +70,17 @@ jobs:
       - name: Publish self-contained win-x64
         run: dotnet publish src/DZA.Shell -c Release -r win-x64 --self-contained -p:DzaVersion=${{ env.DZA_VERSION }} -o publish
 
-      - name: Self-test on the runner (informational, no desktop/GPU is expected here)
+      - name: Self-test on the runner (a hosted VM: no real GPU/display is expected; WARP software rendering is fine)
         continue-on-error: true
-        run: ./publish/DZAWinMac.exe --selftest
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\publish\DZAWinMac.exe -ArgumentList '--selftest' -Wait -PassThru
+          "selftest exit code: $($p.ExitCode)"
+          New-Item -ItemType Directory -Force diag | Out-Null
+          $d = Join-Path $env:LOCALAPPDATA 'DZAWinMacData'
+          foreach ($sub in 'diagnostics','logs') { if (Test-Path "$d\$sub") { Copy-Item "$d\$sub" "diag\$sub" -Recurse } }
+          Get-ChildItem diag -Recurse -Filter 'selftest-*.json' | ForEach-Object { Get-Content $_.FullName }
+          exit $p.ExitCode
 
       - name: Build installer and portable package with Velopack
         shell: bash
@@ -103,6 +111,6 @@ jobs:
         if: always()
         with:
           name: runner-diagnostics-${{ github.run_number }}
-          path: ${{ env.LOCALAPPDATA }}/DZAWinMacData/diagnostics/
+          path: diag/
           retention-days: 14
           if-no-files-found: ignore

@@ -274,7 +274,7 @@ internal sealed class ShellApp : IDisposable
     {
         _ = Task.Run(() =>
         {
-            var path = SelfTest.Run(_paths, _log);
+            var (path, _) = SelfTest.Run(_paths, _log);
             _host.Post(() =>
             {
                 Dialogs.Info("DZA WinMac self-test", $"Report written to:\n{path}\n\nIt checks the environment only. Whether the dock LOOKS right is for you to judge.");
