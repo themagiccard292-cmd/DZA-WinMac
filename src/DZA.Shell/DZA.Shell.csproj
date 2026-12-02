@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <AssemblyName>DZAWinMac</AssemblyName>
+    <RootNamespace>DZA.Shell</RootNamespace>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\dza.ico</ApplicationIcon>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\update-public-keys.txt" LogicalName="update-public-keys.txt" />
+    <ProjectReference Include="..\DZA.Core\DZA.Core.csproj" />
+    <ProjectReference Include="..\DZA.Platform.Win32\DZA.Platform.Win32.csproj" />
+    <ProjectReference Include="..\DZA.Glass\DZA.Glass.csproj" />
+    <ProjectReference Include="..\DZA.Updater\DZA.Updater.csproj" />
+    <ProjectReference Include="..\DZA.Recovery\DZA.Recovery.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <!-- The recovery tool ships next to the app so the watchdog and the tray menu can always find it. -->
+  <Target Name="CopyRecoveryToOutput" AfterTargets="Build" DependsOnTargets="ResolveProjectReferences">
+    <PropertyGroup>
+      <RecoveryOut>$(MSBuildThisFileDirectory)..\DZA.Recovery\bin\$(Configuration)\net10.0-windows10.0.19041.0\win-x64\</RecoveryOut>
+    </PropertyGroup>
+    <ItemGroup>
+      <RecoveryFiles Include="$(RecoveryOut)**\*" Exclude="$(RecoveryOut)**\*.pdb" />
+    </ItemGroup>
+    <Copy SourceFiles="@(RecoveryFiles)" DestinationFiles="@(RecoveryFiles->'$(OutDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CopyRecoveryToPublish" AfterTargets="ComputeResolvedFilesToPublishList">
+    <PropertyGroup>
+      <RecoveryOut>$(MSBuildThisFileDirectory)..\DZA.Recovery\bin\$(Configuration)\net10.0-windows10.0.19041.0\win-x64\</RecoveryOut>
+    </PropertyGroup>
+    <ItemGroup>
+      <ResolvedFileToPublish Include="$(RecoveryOut)dza-recover.exe;$(RecoveryOut)dza-recover.dll;$(RecoveryOut)dza-recover.runtimeconfig.json;$(RecoveryOut)dza-recover.deps.json" RelativePath="%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+</Project>

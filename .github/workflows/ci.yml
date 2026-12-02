@@ -1,0 +1,108 @@
+name: CI (test builds)
+
+# Every push and pull request is built and tested. Feature branches produce DOWNLOADABLE WORKFLOW ARTIFACTS for
+# testers - never GitHub Releases, never update metadata - so experimental work can never reach updating users.
+on:
+  push:
+    branches-ignore: [release, beta, develop]   # those branches are handled by release.yml
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  core-tests-linux:
+    name: Core tests (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Test platform-neutral core
+        run: dotnet test --project tests/DZA.Core.Tests -c Release
+
+  windows-build:
+    name: Build, test, package (Windows)
+    runs-on: windows-latest
+    env:
+      DZA_VERSION: 0.1.0-ci.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Build (warnings are errors)
+        run: dotnet build DZAWinMac.slnx -c Release -p:DzaVersion=${{ env.DZA_VERSION }}
+
+      - name: Unit tests
+        run: dotnet test --solution DZAWinMac.slnx -c Release --no-build
+
+      - name: Dependency vulnerability check
+        shell: bash
+        run: |
+          dotnet list DZAWinMac.slnx package --vulnerable --include-transitive 2>&1 | tee vuln.txt
+          if grep -q "has the following vulnerable packages" vuln.txt; then
+            echo "::error::A dependency has a known vulnerability. See log."; exit 1
+          fi
+
+      - name: Compile HLSL with fxc (hard gate)
+        shell: pwsh
+        run: |
+          $fxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\fxc.exe" |
+                 Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $fxc) { throw "fxc.exe not found on this runner" }
+          $src = "src\DZA.Glass\Shaders\Glass.hlsl"
+          $out = Join-Path $env:RUNNER_TEMP "glass.cso"
+          & $fxc.FullName /nologo /T vs_5_0 /E VSMain /Fo $out $src; if ($LASTEXITCODE -ne 0) { throw "vertex shader failed to compile" }
+          & $fxc.FullName /nologo /T ps_5_0 /E PSMain /Fo $out $src; if ($LASTEXITCODE -ne 0) { throw "pixel shader failed to compile" }
+
+      - name: Publish self-contained win-x64
+        run: dotnet publish src/DZA.Shell -c Release -r win-x64 --self-contained -p:DzaVersion=${{ env.DZA_VERSION }} -o publish
+
+      - name: Self-test on the runner (informational, no desktop/GPU is expected here)
+        continue-on-error: true
+        run: ./publish/DZAWinMac.exe --selftest
+
+      - name: Build installer and portable package with Velopack
+        shell: bash
+        run: |
+          dotnet tool install --global vpk --version 1.2.161
+          vpk pack --packId DZAWinMac --packVersion "$DZA_VERSION" --packDir publish --mainExe DZAWinMac.exe \
+                   --outputDir Releases --channel ci --icon src/DZA.Shell/Assets/dza.ico \
+                   --packTitle "DZA WinMac" --packAuthors "Dean and Aiden"
+
+      - name: Assemble tester bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force test-bundle | Out-Null
+          Copy-Item Releases\*Setup.exe test-bundle\ -ErrorAction SilentlyContinue
+          Copy-Item Releases\*Portable.zip test-bundle\ -ErrorAction SilentlyContinue
+          Copy-Item docs\TESTING.md test-bundle\README-TESTING.md
+          "Build: $env:DZA_VERSION`nCommit: $env:GITHUB_SHA`nUNSIGNED test build: Windows SmartScreen will warn. That is expected; see README-TESTING.md." |
+            Set-Content test-bundle\BUILD-INFO.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DZAWinMac-test-build-${{ github.run_number }}
+          path: test-bundle/
+          retention-days: 14
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: runner-diagnostics-${{ github.run_number }}
+          path: ${{ env.LOCALAPPDATA }}/DZAWinMacData/diagnostics/
+          retention-days: 14
+          if-no-files-found: ignore

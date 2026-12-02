@@ -1,0 +1,148 @@
+name: Release
+
+# Fully automatic. Merging into a channel branch releases that channel:
+#   release -> Stable      beta -> Beta (pre-release)      develop -> Developer (pre-release)
+# Update metadata (the signed manifest) is uploaded LAST, after everything else is built, tested, uploaded and
+# verified. Any failure before that point means no user on any channel is offered anything.
+# Protect these three branches (PR + required checks only); see docs/RELEASING.md.
+on:
+  push:
+    branches: [release, beta, develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  release:
+    name: Build, verify and publish
+    runs-on: windows-latest
+    # Environment secrets (signing key) are only exposed to jobs on these branches. Add required reviewers to
+    # the 'release' environment for a manual approval gate on Stable.
+    environment: ${{ github.ref_name == 'release' && 'release' || 'prerelease' }}
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CHANNEL: ${{ github.ref_name == 'release' && 'stable' || (github.ref_name == 'beta' && 'beta' || 'developer') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # tags and history are needed to compute the version
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Build release tool
+        run: dotnet build tools/DZA.Tools -c Release -o tools-out
+
+      - name: Determine version
+        id: ver
+        run: |
+          VERSION=$(dotnet tools-out/dza-tools.dll next-version --channel "$CHANNEL" --repo .)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Releasing $VERSION on channel $CHANNEL"
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::Tag v$VERSION already exists; refusing to overwrite a released version."; exit 1
+          fi
+
+      - name: Build (warnings are errors)
+        run: dotnet build DZAWinMac.slnx -c Release -p:DzaVersion=${{ steps.ver.outputs.version }}
+
+      - name: Unit tests
+        run: dotnet test --solution DZAWinMac.slnx -c Release --no-build
+
+      - name: Dependency vulnerability check
+        run: |
+          dotnet list DZAWinMac.slnx package --vulnerable --include-transitive 2>&1 | tee vuln.txt
+          if grep -q "has the following vulnerable packages" vuln.txt; then
+            echo "::error::A dependency has a known vulnerability."; exit 1
+          fi
+
+      - name: Compile HLSL with fxc (hard gate)
+        shell: pwsh
+        run: |
+          $fxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\fxc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $fxc) { throw "fxc.exe not found" }
+          $out = Join-Path $env:RUNNER_TEMP "glass.cso"
+          & $fxc.FullName /nologo /T vs_5_0 /E VSMain /Fo $out src\DZA.Glass\Shaders\Glass.hlsl; if ($LASTEXITCODE -ne 0) { throw "vs failed" }
+          & $fxc.FullName /nologo /T ps_5_0 /E PSMain /Fo $out src\DZA.Glass\Shaders\Glass.hlsl; if ($LASTEXITCODE -ne 0) { throw "ps failed" }
+
+      - name: Publish self-contained win-x64
+        run: dotnet publish src/DZA.Shell -c Release -r win-x64 --self-contained -p:DzaVersion=${{ steps.ver.outputs.version }} -o publish
+
+      - name: Package with Velopack
+        run: |
+          dotnet tool install --global vpk --version 1.2.161
+          # Code signing: no certificate is assumed. When one is configured (see docs/SIGNING.md) pass --signParams here.
+          # SmartScreen is never bypassed; an unsigned build simply shows its normal warning.
+          vpk pack --packId DZAWinMac --packVersion "${{ steps.ver.outputs.version }}" --packDir publish --mainExe DZAWinMac.exe \
+                   --outputDir Releases --channel "$CHANNEL" --icon src/DZA.Shell/Assets/dza.ico \
+                   --packTitle "DZA WinMac" --packAuthors "Dean and Aiden"
+          ls -la Releases
+
+      - name: Release notes
+        run: |
+          LAST=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          RANGE=${LAST:+$LAST..}HEAD
+          { echo "## DZA WinMac ${{ steps.ver.outputs.version }} ($CHANNEL)"; echo;
+            git log "$RANGE" --no-merges --format='- %s'; } > notes.md
+          cat notes.md
+
+      - name: Create and sign update manifest
+        env:
+          DZA_UPDATE_SIGNING_KEY: ${{ secrets.DZA_UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "$DZA_UPDATE_SIGNING_KEY" ]; then
+            echo "::error::DZA_UPDATE_SIGNING_KEY is not configured for this environment. Nothing will be published. See docs/RELEASING.md."; exit 1
+          fi
+          URL="https://github.com/${{ github.repository }}/releases/tag/${{ steps.ver.outputs.tag }}"
+          dotnet tools-out/dza-tools.dll make-manifest --channel "$CHANNEL" --version "${{ steps.ver.outputs.version }}" \
+              --packages Releases --notes-file notes.md --release-url "$URL" --out "update-manifest.$CHANNEL.json"
+          dotnet tools-out/dza-tools.dll sign --manifest "update-manifest.$CHANNEL.json" --out "update-manifest.$CHANNEL.json.sig"
+
+      - name: Verify signature against the key embedded in the app
+        run: |
+          dotnet tools-out/dza-tools.dll verify --manifest "update-manifest.$CHANNEL.json" --sig "update-manifest.$CHANNEL.json.sig" \
+              --channel "$CHANNEL" --keys-file src/DZA.Shell/Assets/update-public-keys.txt
+
+      - name: Create DRAFT release and upload packages (not yet visible to updaters)
+        run: |
+          FLAGS="--draft"
+          [ "$CHANNEL" != "stable" ] && FLAGS="$FLAGS --prerelease"
+          gh release create "${{ steps.ver.outputs.tag }}" $FLAGS --target "${{ github.sha }}" \
+              --title "DZA WinMac ${{ steps.ver.outputs.version }}" --notes-file notes.md
+          gh release upload "${{ steps.ver.outputs.tag }}" Releases/* --clobber
+          (cd Releases && sha256sum * > ../SHA256SUMS.txt)
+          gh release upload "${{ steps.ver.outputs.tag }}" SHA256SUMS.txt --clobber
+
+      - name: Upload signed manifest LAST
+        run: gh release upload "${{ steps.ver.outputs.tag }}" "update-manifest.$CHANNEL.json" "update-manifest.$CHANNEL.json.sig" --clobber
+
+      - name: Re-download and verify what was published
+        run: |
+          mkdir verify && cd verify
+          gh release download "${{ steps.ver.outputs.tag }}" --pattern "update-manifest.*" --pattern "*.nupkg"
+          cd ..
+          dotnet tools-out/dza-tools.dll verify --manifest "verify/update-manifest.$CHANNEL.json" --sig "verify/update-manifest.$CHANNEL.json.sig" \
+              --channel "$CHANNEL" --keys-file src/DZA.Shell/Assets/update-public-keys.txt
+          for f in verify/*.nupkg; do
+            n=$(basename "$f"); want=$(grep -i "\"$n\"" -A1 "verify/update-manifest.$CHANNEL.json" | grep -i sha256 | sed 's/.*: *"\(.*\)".*/\1/')
+            got=$(sha256sum "$f" | cut -d' ' -f1)
+            [ "${want,,}" = "${got,,}" ] || { echo "::error::Hash mismatch for $n"; exit 1; }
+          done
+
+      - name: Publish release (makes it visible to updaters)
+        run: gh release edit "${{ steps.ver.outputs.tag }}" --draft=false

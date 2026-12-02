@@ -1,0 +1,2 @@
+# Trusted update-signing public keys (Base64 SubjectPublicKeyInfo, one per line). Lines starting with # are ignored.
+# Empty until the release owner generates the signing key (see docs/RELEASING.md). With no key, updates stay disabled.

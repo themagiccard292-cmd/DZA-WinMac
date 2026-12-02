@@ -32,3 +32,7 @@ secrets.json
 *.binlog
 .DS_Store
 Thumbs.db
+
+# Update signing keys - NEVER commit
+*.PRIVATE.b64
+dza-update-signing-key.*PRIVATE*

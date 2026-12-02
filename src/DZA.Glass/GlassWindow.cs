@@ -1,0 +1,242 @@
+using System.Runtime.InteropServices;
+using DZA.Core.Logging;
+using DZA.Platform.Win32.Windowing;
+using Vortice.Direct3D11;
+using Vortice.DirectComposition;
+using Vortice.DXGI;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.UI.Input.KeyboardAndMouse;
+using Windows.Win32.UI.WindowsAndMessaging;
+
+namespace DZA.Glass;
+
+public sealed record GlassWindowOptions(
+    int X, int Y, int Width, int Height,
+    int MonitorLeft, int MonitorTop, int MonitorWidth, int MonitorHeight,
+    BackdropMode Backdrop, bool ExcludeFromCapture, float RefractionStrength, float BlurStrength, float Transparency);
+
+/// <summary>
+/// A borderless, non-activating, per-pixel-transparent window presented through DirectComposition. It is OUR
+/// window only: nothing about any other application's window is changed. Rendering happens on the shared
+/// render thread; this class is created and resized on the UI thread.
+/// </summary>
+public sealed class GlassWindow : NativeWindow
+{
+    private const string ClassName = "DZAWinMac.GlassWindow";
+
+    private readonly GlassDevice _device;
+    private readonly GlassPipeline _pipeline;
+    private readonly IGlassContent _content;
+    private readonly IDiagnosticLog _log;
+    private readonly Lock _renderLock = new();
+    private IDCompositionTarget? _target;
+    private IDCompositionVisual? _visual;
+    private IDXGISwapChain1? _swapChain;
+    private ID3D11RenderTargetView? _rtv;
+    private GlassWindowOptions _options;
+    private bool _visible;
+    private bool _trackingMouse;
+    private bool _dark;
+
+    public GlassWindow(GlassDevice device, GlassPipeline pipeline, IGlassContent content,
+        GlassWindowOptions options, bool dark, IDiagnosticLog log)
+    {
+        _device = device;
+        _pipeline = pipeline;
+        _content = content;
+        _options = options;
+        _dark = dark;
+        _log = log;
+
+        CreateNative(ClassName, WINDOW_STYLE.WS_POPUP,
+            WINDOW_EX_STYLE.WS_EX_NOREDIRECTIONBITMAP | WINDOW_EX_STYLE.WS_EX_TOPMOST |
+            WINDOW_EX_STYLE.WS_EX_TOOLWINDOW | WINDOW_EX_STYLE.WS_EX_NOACTIVATE,
+            options.X, options.Y, options.Width, options.Height);
+
+        if (options.ExcludeFromCapture)
+        {
+            // Prevents the desktop sampler from seeing our own glass (no feedback loop). Trade-off: while
+            // sampling is enabled our overlays are also absent from screenshots/screen shares.
+            if (!PInvoke.SetWindowDisplayAffinity(Handle, WINDOW_DISPLAY_AFFINITY.WDA_EXCLUDEFROMCAPTURE))
+            {
+                log.Warn("glass", $"SetWindowDisplayAffinity failed (Win32 error {Marshal.GetLastWin32Error()}).");
+            }
+        }
+
+        CreateSurface(options.Width, options.Height);
+    }
+
+    public bool IsVisible => _visible;
+    public bool Dark { get => _dark; set { _dark = value; } }
+    public BackdropMode Backdrop { get => _options.Backdrop; set { lock (_renderLock) { _options = _options with { Backdrop = value }; } } }
+
+    /// <summary>Raised on the UI thread when a frame is needed (pointer activity).</summary>
+    public event Action? FrameRequested;
+
+    public void Show()
+    {
+        _visible = true;
+        PInvoke.SetWindowPos(Handle, HWND.HWND_TOPMOST, _options.X, _options.Y, _options.Width, _options.Height,
+            SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE | SET_WINDOW_POS_FLAGS.SWP_SHOWWINDOW);
+        FrameRequested?.Invoke();
+    }
+
+    public void Hide()
+    {
+        _visible = false;
+        PInvoke.ShowWindow(Handle, SHOW_WINDOW_CMD.SW_HIDE);
+    }
+
+    /// <summary>Moves/resizes the window (e.g. after a display change) keeping it on a valid monitor.</summary>
+    public void SetBounds(GlassWindowOptions options)
+    {
+        lock (_renderLock)
+        {
+            var resize = options.Width != _options.Width || options.Height != _options.Height;
+            _options = options;
+            PInvoke.SetWindowPos(Handle, HWND.HWND_TOPMOST, options.X, options.Y, options.Width, options.Height,
+                SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+            if (resize && _swapChain is not null)
+            {
+                _rtv?.Dispose();
+                _rtv = null;
+                _swapChain.ResizeBuffers(0, (uint)options.Width, (uint)options.Height, Format.Unknown, SwapChainFlags.None);
+                CreateRenderTarget();
+            }
+        }
+        FrameRequested?.Invoke();
+    }
+
+    /// <summary>Draws one frame. Render thread only. Returns true while animation needs more frames.</summary>
+    internal bool RenderFrame(double dt, double time, ID3D11ShaderResourceView? backdropView, int backdropWidth, int backdropHeight)
+    {
+        lock (_renderLock)
+        {
+            if (!_visible || _swapChain is null || _rtv is null)
+            {
+                return false;
+            }
+
+            var c = new GlassConstants();
+            var again = _content.Update(dt, time, ref c);
+
+            var mode = _options.Backdrop;
+            ID3D11ShaderResourceView? srv = null;
+            if (mode == BackdropMode.DesktopSample)
+            {
+                if (backdropView is null)
+                {
+                    mode = BackdropMode.ReducedTint;   // no frame yet: never show a fake backdrop over real windows
+                }
+                else
+                {
+                    srv = backdropView;
+                }
+            }
+
+            c.ViewSize = new System.Numerics.Vector2(_options.Width, _options.Height);
+            c.MonitorSize = srv is not null
+                ? new System.Numerics.Vector2(backdropWidth, backdropHeight)
+                : new System.Numerics.Vector2(_options.MonitorWidth, _options.MonitorHeight);
+            c.WindowOrigin = new System.Numerics.Vector2(_options.X - _options.MonitorLeft, _options.Y - _options.MonitorTop);
+            c.TimeSeconds = (float)time;
+            c.Dark = _dark ? 1f : 0f;
+            c.Refraction = _options.RefractionStrength;
+            c.BlurLod = 2.5f * _options.BlurStrength;
+            c.Transparency = _options.Transparency;
+            c.BackdropMode = (float)mode;
+
+            var ctx = _device.Context;
+            ctx.UpdateSubresource(in c, _pipeline.Constants);
+            ctx.OMSetRenderTargets(_rtv);
+            ctx.RSSetViewport(0, 0, _options.Width, _options.Height);
+            ctx.ClearRenderTargetView(_rtv, new Vortice.Mathematics.Color4(0f, 0f, 0f, 0f));
+            ctx.IASetPrimitiveTopology(Vortice.Direct3D.PrimitiveTopology.TriangleList);
+            ctx.VSSetShader(_pipeline.VertexShader);
+            ctx.PSSetShader(_pipeline.PixelShader);
+            ctx.PSSetConstantBuffer(0, _pipeline.Constants);
+            ctx.PSSetShaderResource(0, srv!);
+            ctx.PSSetSampler(0, _pipeline.Sampler);
+            ctx.Draw(3, 0);
+            ctx.PSSetShaderResource(0, null!);
+            _swapChain.Present(0, PresentFlags.None);
+            return again;
+        }
+    }
+
+    internal override LRESULT OnMessage(HWND hwnd, uint msg, WPARAM wParam, LPARAM lParam)
+    {
+        switch (msg)
+        {
+            case var m when m == PInvoke.WM_MOUSEACTIVATE:
+                return (LRESULT)(nint)PInvoke.MA_NOACTIVATE;   // never steal focus from the user's app
+
+            case var m when m == PInvoke.WM_ERASEBKGND:
+                return (LRESULT)1;
+
+            case var m when m == PInvoke.WM_MOUSEMOVE:
+                if (!_trackingMouse)
+                {
+                    var track = new TRACKMOUSEEVENT
+                    {
+                        cbSize = (uint)Marshal.SizeOf<TRACKMOUSEEVENT>(),
+                        dwFlags = TRACKMOUSEEVENT_FLAGS.TME_LEAVE,
+                        hwndTrack = hwnd,
+                    };
+                    _trackingMouse = PInvoke.TrackMouseEvent(ref track);
+                }
+                _content.PointerMoved((short)(lParam.Value & 0xFFFF), (short)((lParam.Value >> 16) & 0xFFFF));
+                FrameRequested?.Invoke();
+                return (LRESULT)0;
+
+            case var m when m == PInvoke.WM_MOUSELEAVE:
+                _trackingMouse = false;
+                _content.PointerLeft();
+                FrameRequested?.Invoke();
+                return (LRESULT)0;
+        }
+        return base.OnMessage(hwnd, msg, wParam, lParam);
+    }
+
+    private void CreateSurface(int width, int height)
+    {
+        var desc = new SwapChainDescription1
+        {
+            Width = (uint)width,
+            Height = (uint)height,
+            Format = Format.B8G8R8A8_UNorm,
+            Stereo = false,
+            SampleDescription = new SampleDescription(1, 0),
+            BufferUsage = Usage.RenderTargetOutput,
+            BufferCount = 2,
+            Scaling = Scaling.Stretch,
+            SwapEffect = SwapEffect.FlipSequential,
+            AlphaMode = AlphaMode.Premultiplied,
+        };
+        _swapChain = _device.Factory.CreateSwapChainForComposition(_device.Device, desc, null);
+        _device.Composition.CreateTargetForHwnd(HandleValue, true, out var target);
+        _target = target;
+        _visual = _device.Composition.CreateVisual();
+        _visual.SetContent(_swapChain);
+        _target.SetRoot(_visual);
+        _device.Composition.Commit();
+        CreateRenderTarget();
+        _log.Info("glass", $"Glass window created ({width}x{height}).");
+    }
+
+    private void CreateRenderTarget()
+    {
+        using var backBuffer = _swapChain!.GetBuffer<ID3D11Texture2D>(0);
+        _rtv = _device.Device.CreateRenderTargetView(backBuffer);
+    }
+
+    protected override void OnDestroyed()
+    {
+        _rtv?.Dispose();
+        _swapChain?.Dispose();
+        _visual?.Dispose();
+        _target?.Dispose();
+        base.OnDestroyed();
+    }
+}

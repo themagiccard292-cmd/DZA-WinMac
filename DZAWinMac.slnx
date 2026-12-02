@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DZA.Core/DZA.Core.csproj" />
+    <Project Path="src/DZA.Glass/DZA.Glass.csproj" />
+    <Project Path="src/DZA.Platform.Win32/DZA.Platform.Win32.csproj" />
+    <Project Path="src/DZA.Recovery/DZA.Recovery.csproj" />
+    <Project Path="src/DZA.Shell/DZA.Shell.csproj" />
+    <Project Path="src/DZA.Updater/DZA.Updater.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DZA.Core.Tests/DZA.Core.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/DZA.Tools/DZA.Tools.csproj" />
+  </Folder>
+</Solution>
