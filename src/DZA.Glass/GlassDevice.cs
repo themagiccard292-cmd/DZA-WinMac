@@ -73,7 +73,13 @@ public sealed class GlassDevice : IDisposable
         var dxgiDevice = device.QueryInterface<IDXGIDevice>();
         var dcomp = DComp.DCompositionCreateDevice<IDCompositionDevice>(dxgiDevice);
 
-        var name = software ? "WARP (software)" : (adapter?.Description1.Description ?? "default adapter");
+        if (!software && adapter is not null)
+        {
+            // The "Microsoft Basic Render Driver" (WARP) shows up as an ordinary adapter on machines without a GPU driver.
+            var d = adapter.Description1;
+            software = d.Flags.HasFlag(AdapterFlags.Software) || d.VendorId == 0x1414;
+        }
+        var name = software && adapter is null ? "WARP (software)" : (adapter?.Description1.Description ?? "default adapter");
         adapter?.Dispose();
         log.Info("glass", $"Direct3D device ready: adapter '{name}', feature level {level}.");
         return new GlassDevice(device, context, factory, dxgiDevice, dcomp, level, name, software);

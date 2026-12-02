@@ -32,6 +32,8 @@ public sealed class GlassDemoComponent(
     public bool IsSoftwareRendering => _device?.IsSoftware ?? false;
     public SamplerStatus? SamplerStatus => _sampler?.Status;
     public long FramesRendered => _renderer?.FramesRendered ?? 0;
+    public (int X, int Y, int Width, int Height)? WindowBounds { get; private set; }
+    public bool IsWindowVisible => _window?.IsVisible ?? false;
 
     public Task EnableAsync(CancellationToken cancellationToken) => OnUi(CreateAll);
 
@@ -138,6 +140,7 @@ public sealed class GlassDemoComponent(
             (float)cfg.Glass.RefractionStrength, (float)cfg.Glass.BlurStrength, (float)cfg.Glass.Transparency,
             ToComplexity(plan.Tier));
 
+        WindowBounds = (x, y, w, h);
         _window = new GlassWindow(_device, _pipeline, _content, options, IsDark(cfg), log);
         _renderer.Add(_window);
         ApplyPlan();   // starts the sampler (after the capture exclusion is in place) when the plan calls for it

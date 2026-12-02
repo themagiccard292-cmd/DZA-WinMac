@@ -59,7 +59,9 @@ internal static class Program
             var verdict = health.RecordStart(BuildInfo.Version);
             log.Info("startup", $"DZA WinMac {BuildInfo.Version} starting (verdict {verdict}, safe-mode flag {args.Contains("--safe-mode")}).");
 
-            using var app = new ShellApp(paths, log, args.Contains("--safe-mode"), verdict);
+            var smokeIndex = Array.IndexOf(args, "--smoke");
+            var smokeDir = smokeIndex >= 0 && smokeIndex + 1 < args.Length ? args[smokeIndex + 1] : null;
+            using var app = new ShellApp(paths, log, args.Contains("--safe-mode"), verdict, smokeDir);
             return app.Run();
         }
         catch (Exception ex)

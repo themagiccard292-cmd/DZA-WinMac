@@ -10,15 +10,22 @@ namespace DZA.Core.Changes;
 /// Non-critical: if hiding cannot be verified, the environment still works in compatibility mode.
 /// </summary>
 public sealed class TaskbarComponent(
-    TaskbarMode mode, ChangeJournal journal, TaskbarAutoHideChange change, IDiagnosticLog log,
+    Func<TaskbarMode> mode, ChangeJournal journal, TaskbarAutoHideChange change, IDiagnosticLog log,
     Func<bool>? recoveryIsArmed = null) : IShellComponent
 {
+    public TaskbarComponent(
+        TaskbarMode fixedMode, ChangeJournal journal, TaskbarAutoHideChange change, IDiagnosticLog log,
+        Func<bool>? recoveryIsArmed = null)
+        : this(() => fixedMode, journal, change, log, recoveryIsArmed)
+    {
+    }
+
     public string Name => "Taskbar";
     public bool IsCritical => false;
 
     public Task EnableAsync(CancellationToken cancellationToken)
     {
-        if (mode == TaskbarMode.Compatibility)
+        if (mode() == TaskbarMode.Compatibility)
         {
             log.Info("taskbar", "Compatibility mode: the Windows taskbar is left untouched.");
             return Task.CompletedTask;

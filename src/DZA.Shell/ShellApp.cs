@@ -15,7 +15,7 @@ using DZA.Updater;
 namespace DZA.Shell;
 
 /// <summary>Composition root and tray UI. Everything it starts can be undone by <see cref="ShutdownAsync"/>.</summary>
-internal sealed class ShellApp : IDisposable
+internal sealed partial class ShellApp : IDisposable
 {
     private readonly AppPaths _paths;
     private readonly IDiagnosticLog _log;
@@ -34,9 +34,10 @@ internal sealed class ShellApp : IDisposable
     private System.Threading.Timer? _healthTimer;
     private string _lastResult = "Windows mode (nothing active).";
 
-    public ShellApp(AppPaths paths, IDiagnosticLog log, bool safeMode, StartupVerdict verdict)
+    public ShellApp(AppPaths paths, IDiagnosticLog log, bool safeMode, StartupVerdict verdict, string? smokeDirectory = null)
     {
         _paths = paths;
+        _smokeDirectory = smokeDirectory;
         _log = log;
         _safeMode = safeMode || verdict == StartupVerdict.CrashLoop;
         _journal = new ChangeJournal(paths.JournalFile, log);
@@ -54,7 +55,7 @@ internal sealed class ShellApp : IDisposable
 
         _watchdog = new WatchdogComponent(_config.Shortcuts.EmergencyRestore, () => _host.Post(OnEmergency), log);
         _glass = new GlassDemoComponent(_host, () => _config, log);
-        var taskbar = new TaskbarComponent(_config.Taskbar.Mode, _journal,
+        var taskbar = new TaskbarComponent(() => _config.Taskbar.Mode, _journal,
             new TaskbarAutoHideChange(new Win32TaskbarState()), log, () => _watchdog.IsArmed);
         // Order: watchdog first (precondition), dock visible, taskbar hidden last. Disabled in reverse.
         _controller = new ShellController([_watchdog, _glass, taskbar], log);
@@ -95,6 +96,10 @@ internal sealed class ShellApp : IDisposable
         {
             _lastResult = "Repeated failed starts were detected, so the environment was NOT started. Windows is untouched. Use 'Reset and try again' to retry.";
             _log.Warn("startup", _lastResult);
+        }
+        else if (_smokeDirectory is not null)
+        {
+            _ = Task.Run(RunSmokeAsync);
         }
         else if (_config.General.EnvironmentEnabled && !_safeMode)
         {

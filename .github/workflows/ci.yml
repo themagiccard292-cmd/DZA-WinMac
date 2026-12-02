@@ -82,6 +82,19 @@ jobs:
           Get-ChildItem diag -Recurse -Filter 'selftest-*.json' | ForEach-Object { Get-Content $_.FullName }
           exit $p.ExitCode
 
+      - name: Windows smoke test (real app, scripted; hosted VM, not hardware)
+        continue-on-error: true
+        shell: pwsh
+        run: ./tests/windows/smoke.ps1 -AppDir ./publish -Out ./smoke-out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-smoke-${{ github.run_number }}
+          path: smoke-out/
+          retention-days: 14
+          if-no-files-found: ignore
+
       - name: Build installer and portable package with Velopack
         shell: bash
         run: |

@@ -55,6 +55,7 @@ internal static class Program
     private static int Status(ChangeJournal journal)
     {
         journal.Reload();
+        Console.WriteLine($"Taskbar state flags: 0x{new Win32TaskbarState().GetState():X}");
         if (!journal.HasPending)
         {
             Console.WriteLine("Nothing pending. DZA WinMac has no unrestored changes to Windows.");
