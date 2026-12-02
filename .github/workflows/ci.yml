@@ -70,7 +70,7 @@ jobs:
       - name: Publish self-contained win-x64
         run: dotnet publish src/DZA.Shell -c Release -r win-x64 --self-contained -p:DzaVersion=${{ env.DZA_VERSION }} -o publish
 
-      - name: Self-test on the runner (a hosted VM: no real GPU/display is expected; WARP software rendering is fine)
+      - name: "Self-test on the runner (hosted VM, so no real GPU/display; WARP is expected)"
         continue-on-error: true
         shell: pwsh
         run: |
