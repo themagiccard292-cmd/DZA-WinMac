@@ -30,12 +30,13 @@
     </ItemGroup>
     <Copy SourceFiles="@(RecoveryFiles)" DestinationFiles="@(RecoveryFiles->'$(OutDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
-  <Target Name="CopyRecoveryToPublish" AfterTargets="ComputeResolvedFilesToPublishList">
+  <!-- The publish pipeline copies dza-recover.exe and its json files from the project reference but not its managed dll. -->
+  <Target Name="AddRecoveryDllToPublish" AfterTargets="ComputeResolvedFilesToPublishList">
     <PropertyGroup>
-      <RecoveryOut>$(MSBuildThisFileDirectory)..\DZA.Recovery\bin\$(Configuration)\net10.0-windows10.0.19041.0\win-x64\</RecoveryOut>
+      <RecoveryDll>$(MSBuildThisFileDirectory)..\DZA.Recovery\bin\$(Configuration)\net10.0-windows10.0.19041.0\win-x64\dza-recover.dll</RecoveryDll>
     </PropertyGroup>
-    <ItemGroup>
-      <ResolvedFileToPublish Include="$(RecoveryOut)dza-recover.exe;$(RecoveryOut)dza-recover.dll;$(RecoveryOut)dza-recover.runtimeconfig.json;$(RecoveryOut)dza-recover.deps.json" RelativePath="%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <ItemGroup Condition="'@(ResolvedFileToPublish->WithMetadataValue('RelativePath','dza-recover.dll'))' == ''">
+      <ResolvedFileToPublish Include="$(RecoveryDll)" RelativePath="dza-recover.dll" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>
 </Project>
