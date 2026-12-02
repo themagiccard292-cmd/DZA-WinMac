@@ -112,7 +112,7 @@ public sealed class UpdateService : IDisposable
         }
         try
         {
-            if (_options.TrustedPublicKeys.Count == 0)
+            if (_options.TrustedKeys.Count == 0)
             {
                 Publish(UpdatePhase.Unsupported, "Automatic updates are not configured in this build (no trusted signing key).");
                 return;
@@ -132,8 +132,9 @@ public sealed class UpdateService : IDisposable
                 return;
             }
 
+            var revoked = new RevokedKeyStore(_options.RevokedKeysFile);
             var verified = ManifestVerifier.Verify(blob.ManifestBytes, blob.SignatureBytes,
-                new ManifestExpectations(channel, _current, _options.TrustedPublicKeys));
+                new ManifestExpectations(channel, _current, _options.TrustedKeys, revoked.Load()));
             if (!verified.IsValid)
             {
                 // Possible tampering or a misconfigured release: never act on it.
@@ -143,6 +144,12 @@ public sealed class UpdateService : IDisposable
             }
 
             var manifest = verified.Manifest!;
+            if (verified.NewlyRevokedKeyIds is { Count: > 0 } toRevoke)
+            {
+                // Emergency revocation delivered by a Production-signed manifest: remember it permanently.
+                revoked.Add(toRevoke);
+                _log.Warn("update", $"Signing key(s) revoked by the publisher: {string.Join(", ", toRevoke)}.");
+            }
             if (!ManifestVerifier.IsUpgrade(manifest, _current))
             {
                 Publish(UpdatePhase.UpToDate, null, checkedNow: true);

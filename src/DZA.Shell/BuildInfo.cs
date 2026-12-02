@@ -1,11 +1,12 @@
 using System.Reflection;
+using DZA.Core.Logging;
 
 namespace DZA.Shell;
 
 internal static class BuildInfo
 {
     public const string GitHubOwner = "themagiccard292-cmd";
-    public const string GitHubRepo = "DZA-WinMac";
+    public const string GitHubRepo = "DZAWinMac-Releases";
 
     public static string Version { get; } = ReadVersion();
 
@@ -20,7 +21,7 @@ internal static class BuildInfo
         return plus >= 0 ? info[..plus] : info;
     }
 
-    public static IReadOnlyList<string> LoadTrustedUpdateKeys()
+    public static IReadOnlyList<DZA.Core.Update.TrustedKey> LoadTrustedUpdateKeys(DZA.Core.Logging.IDiagnosticLog log)
     {
         using var stream = typeof(BuildInfo).Assembly.GetManifestResourceStream("update-public-keys.txt");
         if (stream is null)
@@ -28,9 +29,11 @@ internal static class BuildInfo
             return [];
         }
         using var reader = new StreamReader(stream);
-        return reader.ReadToEnd()
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(l => !l.StartsWith('#'))
-            .ToList();
+        var keys = DZA.Core.Update.TrustedKeys.Parse(reader.ReadToEnd().Split('\n'), out var problems);
+        foreach (var p in problems)
+        {
+            log.Warn("update", p);
+        }
+        return keys;
     }
 }

@@ -9,11 +9,12 @@ namespace DZA.Tools;
 
 /// <summary>
 /// Release-engineering tool used by CI. Keeps all release logic in tested C# instead of shell scripts.
-///   keygen        --out-dir DIR                       create an update-signing key pair (private key goes to a FILE, never stdout)
+///   keygen        --purpose prod|dev --out-dir DIR    create an update-signing key pair (private key goes to a FILE, never stdout)
+///   key-id        --public-key BASE64                 print the key id used for revocation
 ///   next-version  --channel stable|beta|developer [--repo DIR]
-///   make-manifest --channel C --version V --packages DIR --out FILE [--notes-file F] [--release-url U]
+///   make-manifest --channel C --version V --packages DIR --out FILE [--notes-file F] [--release-url U] [--revoke-key-ids id1,id2]
 ///   sign          --manifest FILE --out FILE          private key is read from env DZA_UPDATE_SIGNING_KEY only
-///   verify        --manifest FILE --sig FILE --channel C --keys-file FILE [--current V]
+///   verify        --manifest FILE --sig FILE --channel C --keys-file FILE [--current V] [--require-purpose prod|dev]
 /// </summary>
 internal static class Program
 {
@@ -32,6 +33,7 @@ internal static class Program
             return args[0] switch
             {
                 "keygen" => KeyGen(opts),
+                "key-id" => KeyId(opts),
                 "next-version" => NextVersion(opts),
                 "make-manifest" => MakeManifest(opts),
                 "sign" => Sign(opts),
@@ -72,22 +74,41 @@ internal static class Program
     private static UpdateChannel ParseChannel(string text) =>
         Enum.TryParse<UpdateChannel>(text, ignoreCase: true, out var c) ? c : throw new ArgumentException($"bad channel '{text}'");
 
+    private static KeyPurpose ParsePurpose(string text) => text.ToLowerInvariant() switch
+    {
+        "prod" or "production" => KeyPurpose.Production,
+        "dev" or "development" => KeyPurpose.Development,
+        _ => throw new ArgumentException("--purpose must be 'prod' or 'dev'"),
+    };
+
+    private static int KeyId(Dictionary<string, string> o)
+    {
+        Console.WriteLine(TrustedKeys.ComputeKeyId(Req(o, "public-key")));
+        return 0;
+    }
+
     private static int KeyGen(Dictionary<string, string> o)
     {
+        var purpose = ParsePurpose(Req(o, "purpose"));
+        var tag = purpose == KeyPurpose.Production ? "prod" : "dev";
         var dir = Req(o, "out-dir");
         Directory.CreateDirectory(dir);
         var (priv, pub) = ManifestSigner.GenerateKeyPair();
-        var privPath = Path.Combine(dir, "dza-update-signing-key.PRIVATE.b64");
-        var pubPath = Path.Combine(dir, "dza-update-signing-key.public.b64");
+        var privPath = Path.Combine(dir, $"dza-update-{tag}.PRIVATE.b64");
+        var pubPath = Path.Combine(dir, $"dza-update-{tag}.public.txt");
         File.WriteAllText(privPath, priv);
         if (!OperatingSystem.IsWindows())
         {
             File.SetUnixFileMode(privPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         }
-        File.WriteAllText(pubPath, pub);
-        Console.WriteLine($"Public key (safe to commit, goes into src/DZA.Shell/Assets/update-public-keys.txt):\n{pub}\n");
-        Console.WriteLine($"Private key written to: {privPath}");
-        Console.WriteLine("Store it ONLY as the GitHub Actions secret DZA_UPDATE_SIGNING_KEY (environment 'release'), then delete the file. Never commit it.");
+        var line = $"{tag} {pub}";
+        File.WriteAllText(pubPath, line + Environment.NewLine);
+        Console.WriteLine($"{purpose} signing key created. Key id: {TrustedKeys.ComputeKeyId(pub)}");
+        Console.WriteLine("Add this line to src/DZA.Shell/Assets/update-public-keys.txt (public, safe to commit):");
+        Console.WriteLine(line);
+        Console.WriteLine();
+        Console.WriteLine($"The PRIVATE key was written ONLY to this file (not printed anywhere): {privPath}");
+        Console.WriteLine("Store its contents as the GitHub Actions environment secret DZA_UPDATE_SIGNING_KEY, keep an offline encrypted backup, then securely delete the file. Never commit it.");
         return 0;
     }
 
@@ -156,6 +177,9 @@ internal static class Program
             PublishedUtc = DateTimeOffset.UtcNow,
             ReleaseNotes = notes.Length > 8000 ? notes[..8000] : notes,
             ReleaseUrl = o.GetValueOrDefault("release-url", string.Empty),
+            RevokedKeyIds = o.TryGetValue("revoke-key-ids", out var rk)
+                ? [.. rk.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)]
+                : [],
             Packages = packages,
         };
         File.WriteAllText(Req(o, "out"), JsonSerializer.Serialize(manifest, Json), new UTF8Encoding(false));
@@ -179,13 +203,23 @@ internal static class Program
 
     private static int Verify(Dictionary<string, string> o)
     {
-        var keys = File.ReadAllLines(Req(o, "keys-file"))
-            .Select(l => l.Trim()).Where(l => l.Length > 0 && !l.StartsWith('#')).ToList();
+        var keys = TrustedKeys.Parse(File.ReadAllLines(Req(o, "keys-file")), out var problems);
+        foreach (var problem in problems)
+        {
+            Console.Error.WriteLine($"warning: {problem}");
+        }
         var current = SemanticVersion.Parse(o.GetValueOrDefault("current", "0.0.0"));
         var channel = ParseChannel(Req(o, "channel")).ToString().ToLowerInvariant();
         var result = ManifestVerifier.Verify(File.ReadAllBytes(Req(o, "manifest")), File.ReadAllBytes(Req(o, "sig")),
             new ManifestExpectations(channel, current, keys));
-        Console.WriteLine(result.IsValid ? $"OK: manifest for {result.Manifest!.Version} verifies against a trusted key." : $"INVALID: {result.Error}");
+        if (result.IsValid && o.TryGetValue("require-purpose", out var req) && result.Signer!.Purpose != ParsePurpose(req))
+        {
+            Console.WriteLine($"INVALID: manifest was signed by a {result.Signer.Purpose} key but {req} is required for this release.");
+            return 3;
+        }
+        Console.WriteLine(result.IsValid
+            ? $"OK: manifest for {result.Manifest!.Version} verifies (signer key id {result.Signer!.KeyId}, {result.Signer.Purpose})."
+            : $"INVALID: {result.Error}");
         return result.IsValid ? 0 : 3;
     }
 

@@ -8,8 +8,8 @@ public sealed record UpdateServiceOptions
     public required string GitHubRepo { get; init; }
     public required string CurrentVersion { get; init; }
 
-    /// <summary>Base64 SubjectPublicKeyInfo of every trusted manifest-signing key (supports rotation). Empty = updates disabled.</summary>
-    public required IReadOnlyList<string> TrustedPublicKeys { get; init; }
+    /// <summary>Every trusted manifest-signing public key compiled into this build (supports rotation). Empty = updates disabled.</summary>
+    public required IReadOnlyList<DZA.Core.Update.TrustedKey> TrustedKeys { get; init; }
 
     public required Func<UpdateConfig> Config { get; init; }
 
@@ -20,5 +20,8 @@ public sealed record UpdateServiceOptions
     public Func<string?> TokenProvider { get; init; } = static () => Environment.GetEnvironmentVariable("DZA_UPDATE_TOKEN");
 
     public required string DataDirectory { get; init; }
+
+    /// <summary>Where revoked key ids are remembered.</summary>
+    public required string RevokedKeysFile { get; init; }
     public string[] RestartArguments { get; init; } = ["--after-update"];
 }

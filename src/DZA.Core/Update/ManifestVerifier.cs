@@ -4,7 +4,9 @@ using System.Text.RegularExpressions;
 
 namespace DZA.Core.Update;
 
-public sealed record ManifestVerification(bool IsValid, string? Error, UpdateManifest? Manifest)
+public sealed record ManifestVerification(
+    bool IsValid, string? Error, UpdateManifest? Manifest,
+    TrustedKey? Signer = null, IReadOnlyList<string>? NewlyRevokedKeyIds = null)
 {
     public static ManifestVerification Fail(string error) => new(false, error, null);
 }
@@ -12,10 +14,18 @@ public sealed record ManifestVerification(bool IsValid, string? Error, UpdateMan
 public sealed record ManifestExpectations(
     string Channel,
     SemanticVersion CurrentVersion,
-    IReadOnlyList<string> TrustedPublicKeysSpkiBase64,
+    IReadOnlyList<TrustedKey> TrustedKeys,
+    IReadOnlySet<string>? RevokedKeyIds = null,
     string Product = UpdateManifest.ProductId,
     string Os = "win",
-    string Arch = "x64");
+    string Arch = "x64")
+{
+    /// <summary>Convenience for tests/tools: bare SPKI keys are treated as Production keys.</summary>
+    public ManifestExpectations(string channel, SemanticVersion current, IReadOnlyList<string> productionKeysSpkiBase64)
+        : this(channel, current, [.. productionKeysSpkiBase64.Select(k => Update.TrustedKeys.TryCreate(k, KeyPurpose.Production)).OfType<TrustedKey>()])
+    {
+    }
+}
 
 /// <summary>
 /// Verifies update metadata. Authenticity comes from the ECDSA signature (not from the checksum,
@@ -41,15 +51,27 @@ public static partial class ManifestVerifier
         {
             return ManifestVerification.Fail("Manifest size is invalid.");
         }
-        if (expected.TrustedPublicKeysSpkiBase64.Count == 0)
+        if (expected.TrustedKeys.Count == 0)
         {
             return ManifestVerification.Fail("No trusted update signing key is configured in this build.");
         }
 
         // Signature first: never parse (let alone trust) content from an unauthenticated document.
-        if (!SignatureMatchesAnyKey(manifestBytes, signature, expected.TrustedPublicKeysSpkiBase64))
+        var signer = FindSigner(manifestBytes, signature, expected.TrustedKeys);
+        if (signer is null)
         {
             return ManifestVerification.Fail("Manifest signature is invalid.");
+        }
+        if (expected.RevokedKeyIds is not null && expected.RevokedKeyIds.Contains(signer.KeyId, StringComparer.OrdinalIgnoreCase))
+        {
+            return ManifestVerification.Fail("The signing key for this manifest has been revoked.");
+        }
+        // Key separation: only a Production key may authorise the Stable channel. A leaked development key
+        // therefore cannot push anything to Stable users.
+        if (signer.Purpose != KeyPurpose.Production &&
+            string.Equals(expected.Channel, "stable", StringComparison.OrdinalIgnoreCase))
+        {
+            return ManifestVerification.Fail("The Stable channel requires a Production signing key.");
         }
 
         UpdateManifest? manifest;
@@ -67,9 +89,19 @@ public static partial class ManifestVerifier
         }
 
         var contentError = ValidateContent(manifest, expected);
-        return contentError is null
-            ? new ManifestVerification(true, null, manifest)
-            : ManifestVerification.Fail(contentError);
+        if (contentError is not null)
+        {
+            return ManifestVerification.Fail(contentError);
+        }
+
+        // Emergency revocation: honoured only from a Production signer, and a manifest can never revoke its own signer.
+        var revoked = signer.Purpose == KeyPurpose.Production
+            ? manifest.RevokedKeyIds.Where(id => id.Length == 16 && id.All(Uri.IsHexDigit))
+                .Select(id => id.ToLowerInvariant())
+                .Where(id => !string.Equals(id, signer.KeyId, StringComparison.OrdinalIgnoreCase))
+                .Distinct().ToList()
+            : [];
+        return new ManifestVerification(true, null, manifest, signer, revoked);
     }
 
     /// <summary>Downgrade protection: only strictly newer versions are acceptable.</summary>
@@ -86,19 +118,19 @@ public static partial class ManifestVerifier
             string.Equals(p.Sha256, sha256Hex, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(p.Kind, kind, StringComparison.OrdinalIgnoreCase));
 
-    private static bool SignatureMatchesAnyKey(
-        ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, IReadOnlyList<string> keys)
+    private static TrustedKey? FindSigner(
+        ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, IReadOnlyList<TrustedKey> keys)
     {
         foreach (var key in keys)
         {
             try
             {
                 using var ecdsa = ECDsa.Create();
-                ecdsa.ImportSubjectPublicKeyInfo(Convert.FromBase64String(key), out _);
+                ecdsa.ImportSubjectPublicKeyInfo(Convert.FromBase64String(key.SpkiBase64), out _);
                 if (ecdsa.VerifyData(data, signature, HashAlgorithmName.SHA256,
                         DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
                 {
-                    return true;
+                    return key;
                 }
             }
             catch (Exception ex) when (ex is CryptographicException or FormatException or ArgumentException)
@@ -106,7 +138,7 @@ public static partial class ManifestVerifier
                 // A malformed configured key or signature simply does not verify.
             }
         }
-        return false;
+        return null;
     }
 
     private static string? ValidateContent(UpdateManifest m, ManifestExpectations e)

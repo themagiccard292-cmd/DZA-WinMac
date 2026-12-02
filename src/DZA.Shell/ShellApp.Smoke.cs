@@ -85,6 +85,7 @@ internal sealed partial class ShellApp
 
             // ---- Maximum Fidelity (desktop sampling, with consent) -------------------------------------------
             _config = _config with { Glass = _config.Glass with { Mode = RenderingMode.MaximumFidelity, DesktopSampling = true } };
+            _glass.AssumeHardwareForTesting = true;   // the VM only has the software renderer; exercise the sampler path anyway
             r = await _controller.EnableAsync().ConfigureAwait(false);
             Add("enable-maximum", r.Success, r.Success ? "ok" : $"{r.FailedComponent}: {r.Error}");
             string status = "n/a";
@@ -101,6 +102,7 @@ internal sealed partial class ShellApp
             Add("sampler-status", true, $"{status}; plan: {_glass.CurrentPlan.Summary}");
             await Handshake("max").ConfigureAwait(false);
             await _controller.DisableAsync().ConfigureAwait(false);
+            _glass.AssumeHardwareForTesting = false;
             Add("disable-after-maximum", taskbar.GetState() == original && JournalClean(), $"state=0x{taskbar.GetState():X}");
 
             // ---- Taskbar auto-hide and restore -------------------------------------------------------------

@@ -39,6 +39,11 @@ public sealed class GlassDemoComponent(
 
     public Task DisableAsync(CancellationToken cancellationToken) => OnUi(DestroyAll);
 
+    /// <summary>Test hook (smoke test only): treat a software adapter as hardware so the sampler path can be exercised on a VM.</summary>
+    public bool AssumeHardwareForTesting { get; set; }
+
+    private bool EffectiveSoftware => (_device?.IsSoftware ?? false) && !AssumeHardwareForTesting;
+
     public RenderPlan CurrentPlan { get; private set; } = RenderPlan.Resolve(new GlassConfig(), false);
 
     /// <summary>Applies appearance/mode changes without recreating anything.</summary>
@@ -84,7 +89,7 @@ public sealed class GlassDemoComponent(
         {
             return;
         }
-        var plan = RenderPlan.Resolve(config().Glass, _device.IsSoftware);
+        var plan = RenderPlan.Resolve(config().Glass, EffectiveSoftware);
         CurrentPlan = plan;
 
         if (plan.SampleDesktop && _sampler is null && !_suspended)
@@ -133,7 +138,7 @@ public sealed class GlassDemoComponent(
         var y = monitor.Bounds.Bottom - h - margin;
         _content = new DockDemoContent(w, h, scale);
 
-        var plan = RenderPlan.Resolve(cfg.Glass, _device.IsSoftware);
+        var plan = RenderPlan.Resolve(cfg.Glass, EffectiveSoftware);
         var options = new GlassWindowOptions(x, y, w, h,
             monitor.Bounds.Left, monitor.Bounds.Top, monitor.Bounds.Width, monitor.Bounds.Height,
             ToBackdrop(plan.Backdrop), ExcludeFromCapture: plan.ExcludeFromCapture,

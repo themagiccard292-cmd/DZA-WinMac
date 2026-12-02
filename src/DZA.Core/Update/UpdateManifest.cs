@@ -31,4 +31,10 @@ public sealed record UpdateManifest
     public string ReleaseNotes { get; init; } = string.Empty;
     public string ReleaseUrl { get; init; } = string.Empty;
     public List<ManifestPackage> Packages { get; init; } = [];
+
+    /// <summary>
+    /// Signing-key ids (see <see cref="TrustedKeys.ComputeKeyId"/>) that must no longer be trusted. Honoured only when
+    /// the manifest is signed by a Production key, and never for the key that signed it.
+    /// </summary>
+    public List<string> RevokedKeyIds { get; init; } = [];
 }

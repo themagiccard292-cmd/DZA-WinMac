@@ -1,2 +1,5 @@
-# Trusted update-signing public keys (Base64 SubjectPublicKeyInfo, one per line). Lines starting with # are ignored.
-# Empty until the release owner generates the signing key (see docs/RELEASING.md). With no key, updates stay disabled.
+# Trusted update-signing PUBLIC keys compiled into this build. One per line:   prod <base64-SPKI>   or   dev <base64-SPKI>
+# - 'prod' keys may sign any channel; 'dev' keys may sign only Beta/Developer manifests (never Stable).
+# - Rotation: add the new key, release, move signing to it, then remove the old key in a later release.
+# - The Stable release pipeline strips every 'dev' line before building, so a leaked dev key cannot affect Stable users.
+# Empty until the owners generate keys (docs/KEY-MANAGEMENT.md). With no key, updates stay disabled.
