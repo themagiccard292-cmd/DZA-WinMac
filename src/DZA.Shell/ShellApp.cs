@@ -29,6 +29,10 @@ internal sealed partial class ShellApp : IDisposable
     private readonly GlassShellComponent _glass;
     private readonly SpotlightController _spotlight;
     private readonly ControlCenterController _controlCenter;
+    private readonly LauncherController _launcher;
+    private readonly MissionControlController _mission;
+    private readonly WidgetsController _widgets;
+    private readonly IconCache _iconCache = new();
     private readonly List<int> _featureKeys = [];
     private readonly ShellController _controller;
     private readonly UpdateService _updates;
@@ -62,8 +66,14 @@ internal sealed partial class ShellApp : IDisposable
         _glass = new GlassShellComponent(_host, () => _config, log);
         _spotlight = new SpotlightController(_glass);
         _glass.SearchRequested = () => _host.Post(_spotlight.Toggle);
+        _widgets = new WidgetsController(_glass);
         _controlCenter = new ControlCenterController(_glass, SetDarkMode);
-        _glass.ControlCenterRequested = () => _host.Post(_controlCenter.Toggle);
+        _glass.ControlCenterRequested = () => _host.Post(() => { _widgets.Hide(); _controlCenter.Toggle(); });
+        _launcher = new LauncherController(_glass, _iconCache);
+        _glass.LauncherRequested = () => _host.Post(_launcher.Toggle);
+        _mission = new MissionControlController(_glass, _iconCache);
+        _glass.MissionControlRequested = () => _host.Post(_mission.Toggle);
+        _glass.ClockRequested = () => _host.Post(() => { _controlCenter.Hide(); _widgets.Toggle(); });
         var taskbar = new TaskbarComponent(() => _config.Taskbar.Mode, _journal,
             new TaskbarAutoHideChange(new Win32TaskbarState()), log, () => _watchdog.IsArmed);
         // Order: watchdog first (precondition), dock visible, taskbar hidden last. Disabled in reverse.
@@ -174,6 +184,9 @@ internal sealed partial class ShellApp : IDisposable
             }
         }
         Add(_config.Shortcuts.Spotlight, _spotlight.Toggle);
+        Add(_config.Shortcuts.Launcher, _launcher.Toggle);
+        Add(_config.Shortcuts.MissionControl, _mission.Toggle);
+        Add(_config.Shortcuts.ShowDesktop, _mission.ToggleShowDesktop);
     }
 
     private void UnregisterFeatureKeys()
@@ -190,6 +203,9 @@ internal sealed partial class ShellApp : IDisposable
         UnregisterFeatureKeys();
         _spotlight.Hide();
         _controlCenter.Hide();
+        _launcher.Hide();
+        _mission.Hide();
+        _widgets.Hide();
         await _controller.DisableAsync().ConfigureAwait(true);
         _lastResult = "Windows mode (everything restored).";
         Persist(c => c with { General = c.General with { EnvironmentEnabled = false } });
@@ -409,6 +425,9 @@ internal sealed partial class ShellApp : IDisposable
         _healthTimer?.Dispose();
         _updates.Dispose();
         _watchdog.Dispose();
+        _widgets.Dispose();
+        _mission.Dispose();
+        _launcher.Dispose();
         _controlCenter.Dispose();
         _spotlight.Dispose();
         _glass.Dispose();

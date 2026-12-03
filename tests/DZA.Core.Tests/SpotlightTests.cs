@@ -107,3 +107,37 @@ public class SpotlightTests
     [Fact]
     public void Search_EmptyQueryReturnsNothing() => Assert.Empty(SpotlightEngine.Search("  ", Apps));
 }
+
+public class CalendarTests
+{
+    [Fact]
+    public void Grid_Has42Cells_StartsOnFirstDay_AndMarksToday()
+    {
+        var today = new DateOnly(2026, 12, 3);
+        var grid = DZA.Core.Calendar.CalendarMonth.Build(2026, 12, today, DayOfWeek.Sunday);
+        Assert.Equal(42, grid.Count);
+        Assert.Equal(DayOfWeek.Sunday, grid[0].Date.DayOfWeek);
+        // 1 Dec 2026 is a Tuesday: two leading days from November.
+        Assert.False(grid[0].InMonth);
+        Assert.Equal(new DateOnly(2026, 11, 29), grid[0].Date);
+        Assert.True(grid[2].InMonth);
+        Assert.Equal(new DateOnly(2026, 12, 1), grid[2].Date);
+        Assert.Single(grid, d => d.IsToday);
+        Assert.Equal(31, grid.Count(d => d.InMonth));
+    }
+
+    [Fact]
+    public void Grid_MondayStart_AndLeapFebruary()
+    {
+        var grid = DZA.Core.Calendar.CalendarMonth.Build(2028, 2, new DateOnly(2028, 2, 29), DayOfWeek.Monday);
+        Assert.Equal(DayOfWeek.Monday, grid[0].Date.DayOfWeek);
+        Assert.Equal(29, grid.Count(d => d.InMonth));
+    }
+
+    [Theory]
+    [InlineData(2026, 12, 1, 2027, 1)]
+    [InlineData(2026, 1, -1, 2025, 12)]
+    [InlineData(2026, 6, 0, 2026, 6)]
+    public void Shift_WrapsYears(int y, int m, int delta, int ey, int em) =>
+        Assert.Equal((ey, em), DZA.Core.Calendar.CalendarMonth.Shift(y, m, delta));
+}

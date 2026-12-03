@@ -8,7 +8,7 @@ real hardware._
 
 | Item | Status |
 |---|---|
-| Linux build + 203 unit tests (config, journal, update trust, key policy, rollback and guard logic, render plan) | **pass** (CI, every push) |
+| Linux build + 208 unit tests (config, journal, update trust, key policy, rollback and guard logic, render plan) | **pass** (CI, every push) |
 | Windows build, warnings-as-errors, dependency vulnerability scan | **pass** on CI VM |
 | HLSL compile with `fxc` + runtime shader compile + Direct3D 11 init | **pass** on CI VM (software renderer) |
 | App start, tray, glass dock window visible, frames rendered | **pass** on CI VM; dock detected in a screenshot |
@@ -22,6 +22,8 @@ real hardware._
 | Menu bar (logo menu with lock/sleep/restart/shut down, active app + Window menu, battery, search, Control Center, clock) with space reserved via the appbar API | **written and compiles**; CI smoke checks text rendering, bar visibility, work-area reservation and its restoration; looks and behaviour with a real mouse **NOT TESTED** |
 | Spotlight (Ctrl+Alt+Space or menu-bar magnifier): app/recent-file search, calculator, web row | search ranking and calculator **pass** unit tests (26 on Linux); window, typing and icons only smoke-tested on the CI VM; real typing/hotkey **NOT TESTED** |
 | Control Center (Wi-Fi/Bluetooth radios, dark mode, volume + mute, now playing, Settings shortcuts) | **written and compiles**; CI only opens it and reads state (a VM has no radios/speaker); toggles and slider **NOT TESTED** on real hardware |
+| Real-wallpaper glass backdrop (your own wallpaper file is decoded in-process; no screen capture) | decode path smoke-tested on the CI VM with a generated picture; appearance on your wallpaper **NOT TESTED** |
+| Launcher (Launchpad grid), Mission Control (window cards, Show Desktop), Widgets (calendar + system gauges, from the clock) | calendar maths unit-tested; each opens/closes in the CI smoke test; layout, input feel and Show Desktop **NOT TESTED** by a human; Mission Control has no live window pictures yet |
 | Visual fidelity of the glass, dock feel | **NOT TESTED** (needs a human on a real display) |
 | Real GPU, multi-monitor, mixed DPI, full-screen games, sleep/wake, battery | **NOT TESTED** |
 | Update from the public releases repo | **NOT TESTED** - repo not created (awaiting approval) |

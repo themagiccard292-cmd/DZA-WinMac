@@ -33,6 +33,19 @@ public sealed class GlassRenderer : IDisposable
     /// <summary>0 = follow the display refresh rate. Otherwise cap animation frames per second (Performance mode).</summary>
     public int FrameRateCap { get; set; }
 
+    private WallpaperTexture? _wallpaper;
+
+    /// <summary>The wallpaper picture used when a window's backdrop is <see cref="BackdropMode.WallpaperImage"/>.</summary>
+    public void SetWallpaper(WallpaperTexture? wallpaper)
+    {
+        lock (_gate)
+        {
+            _wallpaper = wallpaper;
+        }
+        lock (_frameLock) { }
+        RequestFrame();
+    }
+
     public void SetSampler(DesktopSampler? sampler)
     {
         lock (_gate)
@@ -83,10 +96,12 @@ public sealed class GlassRenderer : IDisposable
 
             GlassWindow[] windows;
             DesktopSampler? sampler;
+            WallpaperTexture? wallpaper;
             lock (_gate)
             {
                 windows = [.. _windows];
                 sampler = _sampler;
+                wallpaper = _wallpaper;
             }
 
             var needMore = false;
@@ -95,9 +110,11 @@ public sealed class GlassRenderer : IDisposable
                 lock (_frameLock)
                 {
                     var view = sampler?.View;
+                    wallpaper?.Flush();
                     foreach (var w in windows)
                     {
-                        needMore |= w.RenderFrame(dt, now, view, sampler?.Width ?? 0, sampler?.Height ?? 0);
+                        needMore |= w.RenderFrame(dt, now, view, sampler?.Width ?? 0, sampler?.Height ?? 0,
+                            wallpaper?.View, wallpaper?.Width ?? 0, wallpaper?.Height ?? 0);
                     }
                     FramesRendered++;
                 }

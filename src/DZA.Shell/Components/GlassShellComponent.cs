@@ -46,6 +46,16 @@ public sealed class GlassShellComponent(
     public long FramesRendered => _renderer?.FramesRendered ?? 0;
     public (int X, int Y, int Width, int Height)? WindowBounds { get; private set; }
     private readonly List<GlassWindow> _extraWindows = [];
+    private WallpaperTexture? _wallpaper;
+    private System.Threading.Timer? _wallpaperTimer;
+    private WallpaperSource? _loadedSource;
+    private int _loadedWidth, _loadedHeight;
+    private volatile bool _wallpaperReady;
+    private int _wallpaperLoading;
+
+    /// <summary>"loaded: path 1920x1080" / "none (solid colour or unreadable)" - for diagnostics and the smoke test.</summary>
+    public string WallpaperState { get; private set; } = "not checked";
+    public bool WallpaperLoaded => _wallpaperReady;
 
     public HostWindow Host => host;
     public GlassDevice? Device => _device;
@@ -98,6 +108,8 @@ public sealed class GlassShellComponent(
     public Action? SearchRequested { get; set; }
     public Action? ControlCenterRequested { get; set; }
     public Action? ClockRequested { get; set; }
+    public Action? LauncherRequested { get; set; }
+    public Action? MissionControlRequested { get; set; }
     public string MenuBarSummary => _menu?.Summary ?? "off";
     public int MenuBarPixels => _menu?.NonEmptyPixels ?? 0;
     public bool MenuBarVisible => _barWindow?.IsVisible ?? false;
@@ -147,11 +159,11 @@ public sealed class GlassShellComponent(
         _ => SystemTheme.IsDarkModePreferred(),
     };
 
-    private static BackdropMode ToBackdrop(BackdropKind k) => k switch
+    private BackdropMode ToBackdrop(BackdropKind k) => k switch
     {
         BackdropKind.DesktopSample => BackdropMode.DesktopSample,
         BackdropKind.ReducedTint => BackdropMode.ReducedTint,
-        _ => BackdropMode.OwnWallpaper,
+        _ => _wallpaperReady ? BackdropMode.WallpaperImage : BackdropMode.OwnWallpaper,
     };
 
     private static GlassComplexity ToComplexity(ShaderTier t) => t switch
@@ -243,11 +255,83 @@ public sealed class GlassShellComponent(
         _window.Show();
         CreateMenuBar(monitor, cfg, plan);
 
+        // The user's own wallpaper becomes the glass backdrop (read from its file; no screen capture involved).
+        _wallpaper = new WallpaperTexture(_device);
+        _renderer.SetWallpaper(_wallpaper);
+        _wallpaperTimer = new System.Threading.Timer(_ => ReloadWallpaper(), null, TimeSpan.Zero, TimeSpan.FromSeconds(15));
+
         _dock = new DockController(host, _content, _atlas, new DockStore(AppPaths.ForCurrentUser().DockFile), log, ResizeForCount);
         _foreground = new ForegroundWatcher();
         _foreground.Changed += _ => { host.Post(UpdateSuspension); _dock?.RequestRefresh(); _menu?.RequestRefresh(); };
         _foreground.Start();
         log.Info("glass", $"Glass dock shown on {_device.AdapterName} ({(_device.IsSoftware ? "software" : "hardware")}), {w}x{h}px at {scale:0.##}x.");
+    }
+
+    /// <summary>Loads (or reloads after a change) the wallpaper picture on a worker thread, then switches the glass to it.</summary>
+    public void ReloadWallpaper()
+    {
+        if (Interlocked.Exchange(ref _wallpaperLoading, 1) == 1)
+        {
+            return;
+        }
+        Task.Run(async () =>
+        {
+            try
+            {
+                var monitor = _monitor;
+                var wallpaper = _wallpaper;
+                if (monitor is null || wallpaper is null)
+                {
+                    return;
+                }
+                var width = monitor.Bounds.Width;
+                var height = monitor.Bounds.Height;
+                var source = WallpaperLoader.Current();
+                if (source is null)
+                {
+                    if (_wallpaperReady)
+                    {
+                        _wallpaperReady = false;
+                        host.Post(() => { ApplyPlan(); _renderer?.RequestFrame(); });
+                    }
+                    WallpaperState = "none (solid colour or unreadable); using the built-in backdrop";
+                    return;
+                }
+                if (_wallpaperReady && source == _loadedSource && width == _loadedWidth && height == _loadedHeight)
+                {
+                    return;   // unchanged
+                }
+                var image = await WallpaperLoader.LoadAsync(source.Path, source.Style, width, height).ConfigureAwait(false);
+                if (image is null)
+                {
+                    WallpaperState = $"could not decode {Path.GetFileName(source.Path)}; using the built-in backdrop";
+                    return;
+                }
+                wallpaper.Queue(image.Bgra, image.Width, image.Height);
+                _loadedSource = source;
+                _loadedWidth = width;
+                _loadedHeight = height;
+                WallpaperState = $"loaded {Path.GetFileName(source.Path)} {image.Width}x{image.Height} (style {source.Style})";
+                if (!_wallpaperReady)
+                {
+                    _wallpaperReady = true;
+                    host.Post(() => { ApplyPlan(); _renderer?.RequestFrame(); });
+                }
+                else
+                {
+                    _renderer?.RequestFrame();
+                }
+                log.Info("glass", $"Wallpaper backdrop: {WallpaperState}.");
+            }
+            catch (Exception ex)
+            {
+                log.Warn("glass", $"Wallpaper backdrop failed: {ex.Message}");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _wallpaperLoading, 0);
+            }
+        });
     }
 
     private void CreateMenuBar(MonitorDescriptor monitor, AppConfig cfg, RenderPlan plan)
@@ -285,6 +369,8 @@ public sealed class GlassShellComponent(
             SearchRequested = () => SearchRequested?.Invoke(),
             ControlCenterRequested = () => ControlCenterRequested?.Invoke(),
             ClockRequested = () => ClockRequested?.Invoke(),
+            LauncherRequested = () => LauncherRequested?.Invoke(),
+            MissionControlRequested = () => MissionControlRequested?.Invoke(),
         };
         _barWindow.Show();
         log.Info("menubar", $"Menu bar shown ({width}x{barHeight}px at {scale:0.##}x); space reserved: {reserved is not null}.");
@@ -359,6 +445,8 @@ public sealed class GlassShellComponent(
         {
             DestroyWindow(extra);
         }
+        _wallpaperTimer?.Dispose();
+        _wallpaperTimer = null;
         _dock?.Dispose();
         _dock = null;
         _menu?.Dispose();
@@ -379,11 +467,16 @@ public sealed class GlassShellComponent(
             _renderer?.Remove(_barWindow);
         }
         _renderer?.SetSampler(null);
+        _renderer?.SetWallpaper(null);
         _renderer?.Dispose();
         _sampler?.Dispose();
         _window?.Dispose();
         _barWindow?.Dispose();
         _barOverlay?.Dispose();
+        _wallpaper?.Dispose();
+        _wallpaper = null;
+        _wallpaperReady = false;
+        _loadedSource = null;
         _atlas?.Dispose();
         _pipeline?.Dispose();
         _device?.Dispose();

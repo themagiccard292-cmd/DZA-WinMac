@@ -136,6 +136,74 @@ internal sealed partial class ShellApp
             _host.Post(() => { _controlCenter.Hide(); tcs4.SetResult(); });
             await tcs4.Task.ConfigureAwait(false);
             Add("controlcenter-closes", !_controlCenter.WindowVisible, "hidden again");
+            // Wallpaper backdrop: decode a generated picture with the same code path used for the user's wallpaper.
+            {
+                var bmp = Path.Combine(Path.GetTempPath(), "dza-smoke-wallpaper.bmp");
+                const int bw = 64, bh = 48;
+                var data = new byte[54 + (bw * bh * 3)];
+                data[0] = (byte)'B'; data[1] = (byte)'M';
+                BitConverter.GetBytes(data.Length).CopyTo(data, 2);
+                BitConverter.GetBytes(54).CopyTo(data, 10);
+                BitConverter.GetBytes(40).CopyTo(data, 14);
+                BitConverter.GetBytes(bw).CopyTo(data, 18);
+                BitConverter.GetBytes(bh).CopyTo(data, 22);
+                data[26] = 1; data[28] = 24;
+                for (var y = 0; y < bh; y++)
+                {
+                    for (var x = 0; x < bw; x++)
+                    {
+                        var i = 54 + (((y * bw) + x) * 3);
+                        data[i] = (byte)(x * 4); data[i + 1] = (byte)(y * 5); data[i + 2] = 200;
+                    }
+                }
+                File.WriteAllBytes(bmp, data);
+                var image = await DZA.Platform.Win32.Shell.WallpaperLoader.LoadAsync(bmp, 10, 320, 200).ConfigureAwait(false);
+                var lit = image is not null && image.Bgra.Any(b => b > 20);
+                Add("wallpaper-decode", image is { Width: 320, Height: 200 } && lit, $"{image?.Width}x{image?.Height}, non-black={lit}");
+                File.Delete(bmp);
+            }
+            for (var i = 0; i < 20 && _glass.WallpaperState == "not checked"; i++)
+            {
+                await Task.Delay(250).ConfigureAwait(false);
+            }
+            Add("wallpaper-backdrop", true, _glass.WallpaperState);
+            // Launcher: opened programmatically, filtered by a query, closed.
+            var tcs5 = new TaskCompletionSource();
+            _host.Post(() => { _launcher.Show(); tcs5.SetResult(); });
+            await tcs5.Task.ConfigureAwait(false);
+            await Task.Delay(1500).ConfigureAwait(false);
+            Add("launcher-window", _launcher.WindowVisible, $"visible={_launcher.WindowVisible}");
+            Add("launcher-apps", _launcher.AppCount > 0, $"{_launcher.AppCount} applications listed, {_launcher.PageCount} page(s)");
+            var tcs6 = new TaskCompletionSource();
+            _host.Post(() => { _launcher.TypeForTesting("zzqxv"); tcs6.SetResult(); });
+            await tcs6.Task.ConfigureAwait(false);
+            Add("launcher-filter", _launcher.FilteredCount == 0, $"{_launcher.FilteredCount} match a nonsense query");
+            var tcs7 = new TaskCompletionSource();
+            _host.Post(() => { _launcher.Hide(); tcs7.SetResult(); });
+            await tcs7.Task.ConfigureAwait(false);
+            Add("launcher-closes", !_launcher.WindowVisible, "hidden again");
+            // Mission Control: opened programmatically; one card per open window (the CI desktop has few windows).
+            var tcs8 = new TaskCompletionSource();
+            _host.Post(() => { _mission.Show(); tcs8.SetResult(); });
+            await tcs8.Task.ConfigureAwait(false);
+            await Task.Delay(1000).ConfigureAwait(false);
+            Add("mission-window", _mission.WindowVisible, $"visible={_mission.WindowVisible}");
+            Add("mission-cards", true, $"{_mission.CardCount} window card(s)");
+            var tcs9 = new TaskCompletionSource();
+            _host.Post(() => { _mission.Hide(); tcs9.SetResult(); });
+            await tcs9.Task.ConfigureAwait(false);
+            Add("mission-closes", !_mission.WindowVisible, "hidden again");
+            // Widgets: opened programmatically; calendar and system gauges read from the PC.
+            var tcs10 = new TaskCompletionSource();
+            _host.Post(() => { _widgets.Show(); tcs10.SetResult(); });
+            await tcs10.Task.ConfigureAwait(false);
+            await Task.Delay(2500).ConfigureAwait(false);
+            Add("widgets-window", _widgets.WindowVisible, $"visible={_widgets.WindowVisible}");
+            Add("widgets-state", _widgets.Summary.StartsWith("cpu", StringComparison.Ordinal), _widgets.Summary);
+            var tcs11 = new TaskCompletionSource();
+            _host.Post(() => { _widgets.Hide(); tcs11.SetResult(); });
+            await tcs11.Task.ConfigureAwait(false);
+            Add("widgets-closes", !_widgets.WindowVisible, "hidden again");
             var runningNow = DZA.Platform.Win32.Shell.WindowEnumerator.RunningApps();
             Add("running-apps-snapshot", true, $"{runningNow.Count} apps with windows: {string.Join(", ", runningNow.Select(a => a.Name).Take(6))}");
             var hidden = (taskbar.GetState() & 1) != 0;

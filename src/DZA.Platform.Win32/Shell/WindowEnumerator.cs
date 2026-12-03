@@ -208,6 +208,50 @@ public static unsafe class WindowEnumerator
         return w is not null && PInvoke.PostMessage(new HWND((void*)w.Handle), PInvoke.WM_CLOSE, 0, 0);
     }
 
+    /// <summary>Brings one specific window to the front (restoring it if minimised).</summary>
+    public static bool ActivateWindow(nint handle)
+    {
+        var hwnd = new HWND((void*)handle);
+        if (PInvoke.IsIconic(hwnd))
+        {
+            PInvoke.ShowWindow(hwnd, SHOW_WINDOW_CMD.SW_RESTORE);
+        }
+        return PInvoke.SetForegroundWindow(hwnd);
+    }
+
+    /// <summary>Asks one specific window to close (WM_CLOSE), like its close button.</summary>
+    public static bool CloseWindow(nint handle) => PInvoke.PostMessage(new HWND((void*)handle), PInvoke.WM_CLOSE, 0, 0);
+
+    /// <summary>Minimises every visible application window (like Win+D) and returns their handles so they can be restored.</summary>
+    public static IReadOnlyList<nint> MinimizeAll()
+    {
+        var list = new List<nint>();
+        foreach (var w in Snapshot())
+        {
+            var hwnd = new HWND((void*)w.Handle);
+            if (!PInvoke.IsIconic(hwnd))
+            {
+                PInvoke.ShowWindow(hwnd, SHOW_WINDOW_CMD.SW_MINIMIZE);
+                list.Add(w.Handle);
+            }
+        }
+        return list;
+    }
+
+    /// <summary>Restores windows previously minimised by <see cref="MinimizeAll"/> (those that still exist).</summary>
+    public static void Restore(IReadOnlyList<nint> handles)
+    {
+        // Back to front so the original stacking order returns.
+        for (var i = handles.Count - 1; i >= 0; i--)
+        {
+            var hwnd = new HWND((void*)handles[i]);
+            if (PInvoke.IsWindowVisible(hwnd) || PInvoke.IsIconic(hwnd))
+            {
+                PInvoke.ShowWindow(hwnd, SHOW_WINDOW_CMD.SW_SHOWNOACTIVATE);
+            }
+        }
+    }
+
     public static string FriendlyName(string exePath)
     {
         lock (NameCache)

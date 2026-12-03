@@ -143,7 +143,8 @@ public sealed class GlassWindow : NativeWindow
     }
 
     /// <summary>Draws one frame. Render thread only. Returns true while animation needs more frames.</summary>
-    internal bool RenderFrame(double dt, double time, ID3D11ShaderResourceView? backdropView, int backdropWidth, int backdropHeight)
+    internal bool RenderFrame(double dt, double time, ID3D11ShaderResourceView? backdropView, int backdropWidth, int backdropHeight,
+        ID3D11ShaderResourceView? wallpaperView = null, int wallpaperWidth = 0, int wallpaperHeight = 0)
     {
         lock (_renderLock)
         {
@@ -172,6 +173,23 @@ public sealed class GlassWindow : NativeWindow
                 }
             }
 
+            var shaderMode = (float)mode;
+            if (mode == BackdropMode.WallpaperImage)
+            {
+                if (wallpaperView is null)
+                {
+                    mode = BackdropMode.OwnWallpaper;   // not loaded yet (or no wallpaper image): the procedural stand-in
+                    shaderMode = 0f;
+                }
+                else
+                {
+                    srv = wallpaperView;
+                    backdropWidth = wallpaperWidth;
+                    backdropHeight = wallpaperHeight;
+                    shaderMode = 1f;   // "sampled texture" in the shader
+                }
+            }
+
             c.ViewSize = new System.Numerics.Vector2(_options.Width, _options.Height);
             c.MonitorSize = srv is not null
                 ? new System.Numerics.Vector2(backdropWidth, backdropHeight)
@@ -180,9 +198,10 @@ public sealed class GlassWindow : NativeWindow
             c.TimeSeconds = (float)time;
             c.Dark = _dark ? 1f : 0f;
             c.Refraction = _options.RefractionStrength;
-            c.BlurLod = 2.5f * _options.BlurStrength;
-            c.Transparency = _options.Transparency;
-            c.BackdropMode = (float)mode;
+            // Content may scale blur / transparency (a frosted full-screen launcher); 0 means "not set".
+            c.BlurLod = 2.5f * _options.BlurStrength * (c.BlurLod > 0 ? c.BlurLod : 1f);
+            c.Transparency = _options.Transparency * (c.Transparency > 0 ? c.Transparency : 1f);
+            c.BackdropMode = shaderMode;
             c.Complexity = (float)_options.Complexity;
             if (_options.Complexity == GlassComplexity.Performance)
             {

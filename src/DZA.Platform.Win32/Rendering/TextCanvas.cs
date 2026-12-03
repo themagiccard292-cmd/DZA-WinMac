@@ -158,6 +158,63 @@ public sealed unsafe class TextCanvas : IDisposable
         }
     }
 
+    /// <summary>
+    /// Draws a premultiplied BGRA picture scaled into the rectangle (x, y, w, h) with 2 x 2 supersampled bilinear filtering,
+    /// composited over what is already on the canvas. <paramref name="opacity"/> fades it.
+    /// </summary>
+    public void DrawImage(byte[] source, int srcWidth, int srcHeight, int x, int y, int w, int h, float opacity = 1f)
+    {
+        if (source.Length < srcWidth * srcHeight * 4 || w <= 0 || h <= 0)
+        {
+            return;
+        }
+        for (var yy = Math.Max(0, y); yy < Math.Min(Height, y + h); yy++)
+        {
+            for (var xx = Math.Max(0, x); xx < Math.Min(Width, x + w); xx++)
+            {
+                float b = 0, g = 0, r = 0, a = 0;
+                for (var sy = 0; sy < 2; sy++)
+                {
+                    for (var sx = 0; sx < 2; sx++)
+                    {
+                        var u = (((xx - x) + ((sx + 0.5f) / 2)) / w * srcWidth) - 0.5f;
+                        var v = (((yy - y) + ((sy + 0.5f) / 2)) / h * srcHeight) - 0.5f;
+                        var x0 = Math.Clamp((int)MathF.Floor(u), 0, srcWidth - 1);
+                        var y0 = Math.Clamp((int)MathF.Floor(v), 0, srcHeight - 1);
+                        var x1 = Math.Min(x0 + 1, srcWidth - 1);
+                        var y1 = Math.Min(y0 + 1, srcHeight - 1);
+                        var fx = Math.Clamp(u - x0, 0f, 1f);
+                        var fy = Math.Clamp(v - y0, 0f, 1f);
+                        for (var k = 0; k < 4; k++)
+                        {
+                            var top = (source[(((y0 * srcWidth) + x0) * 4) + k] * (1 - fx)) + (source[(((y0 * srcWidth) + x1) * 4) + k] * fx);
+                            var bottom = (source[(((y1 * srcWidth) + x0) * 4) + k] * (1 - fx)) + (source[(((y1 * srcWidth) + x1) * 4) + k] * fx);
+                            var value = ((top * (1 - fy)) + (bottom * fy)) * 0.25f;
+                            switch (k)
+                            {
+                                case 0: b += value; break;
+                                case 1: g += value; break;
+                                case 2: r += value; break;
+                                default: a += value; break;
+                            }
+                        }
+                    }
+                }
+                if (a < 0.5f)
+                {
+                    continue;
+                }
+                var o = Math.Clamp(opacity, 0f, 1f);
+                var i = ((yy * Width) + xx) * 4;
+                var inv = 1f - ((a / 255f) * o);
+                Pixels[i] = (byte)Math.Min(255, (b * o) + (Pixels[i] * inv));
+                Pixels[i + 1] = (byte)Math.Min(255, (g * o) + (Pixels[i + 1] * inv));
+                Pixels[i + 2] = (byte)Math.Min(255, (r * o) + (Pixels[i + 2] * inv));
+                Pixels[i + 3] = (byte)Math.Min(255, (a * o) + (Pixels[i + 3] * inv));
+            }
+        }
+    }
+
     private void Blend(int x, int y, uint rgb, float alpha)
     {
         alpha = Math.Clamp(alpha, 0f, 1f);

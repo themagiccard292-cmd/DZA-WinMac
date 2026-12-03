@@ -72,4 +72,7 @@ public enum BackdropMode
 
     /// <summary>No backdrop access; tinted translucency. Used for the Reduced quality tier and fallbacks.</summary>
     ReducedTint = 2,
+
+    /// <summary>The user's own wallpaper image (read from its file, never captured from the screen). Falls back to <see cref="OwnWallpaper"/> until loaded.</summary>
+    WallpaperImage = 3,
 }

@@ -41,6 +41,18 @@ public sealed class PanelContent : IGlassContent
     public float Dispersion { get; set; } = 0.12f;
     public float ShadowSize { get; set; } = 26;
 
+    /// <summary>Where the overlay texture is placed in the window (pixels). Lets a small overlay cover only the part of a big window that has UI.</summary>
+    public Vector2 OverlayOrigin { get; set; }
+
+    /// <summary>Scales the "open" slide-up distance; 0 = none (full-screen surfaces).</summary>
+    public float RiseScale { get; set; } = 1;
+
+    /// <summary>Multiplies the window's see-through setting (below 1 = more frosted).</summary>
+    public float TransparencyFactor { get; set; } = 1;
+
+    /// <summary>Multiplies the window's blur strength.</summary>
+    public float BlurFactor { get; set; } = 1;
+
     public OverlayTexture? Overlay => _overlay;
     public IconAtlas? Atlas { get; }
 
@@ -100,7 +112,7 @@ public sealed class PanelContent : IGlassContent
         _appear.Target = _open ? 1 : 0;
         _appear.Step(dtSeconds, 700, 0.9);
         var s = _scale;
-        var rise = (float)(1 - Math.Clamp(_appear.Value, 0, 1)) * 14 * s;
+        var rise = (float)(1 - Math.Clamp(_appear.Value, 0, 1)) * 14 * s * RiseScale;
 
         var p = PanelRect;
         c.Panel = new Vector4(p.X, p.Y + rise, p.Z, p.W);
@@ -111,7 +123,9 @@ public sealed class PanelContent : IGlassContent
         c.Cursor = new Vector2(_pointerX, _pointerY);
         c.CursorInfluence = _inside ? 0.8f : 0.15f;
         c.DpiScale = s;
-        c.OverlayRect = new Vector4(0, rise, _overlay.Width, _overlay.Height);
+        c.OverlayRect = new Vector4(OverlayOrigin.X, OverlayOrigin.Y + rise, _overlay.Width, _overlay.Height);
+        c.Transparency = TransparencyFactor;
+        c.BlurLod = BlurFactor;
 
         var tiles = _tiles;
         for (var i = 0; i < tiles.Length; i++)

@@ -181,3 +181,6 @@ MMDeviceEnumerator
 CLSCTX
 EDataFlow
 ERole
+GetSystemTimes
+GlobalMemoryStatusEx
+MEMORYSTATUSEX
