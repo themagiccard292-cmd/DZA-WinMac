@@ -14,6 +14,7 @@ public sealed class GlassRenderer : IDisposable
     private readonly IDiagnosticLog _log;
     private readonly List<GlassWindow> _windows = [];
     private readonly Lock _gate = new();
+    private readonly Lock _frameLock = new();   // held while a frame is being drawn with the sampler's texture
     private readonly ManualResetEventSlim _wake = new(false);
     private readonly Thread _thread;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -38,6 +39,8 @@ public sealed class GlassRenderer : IDisposable
         {
             _sampler = sampler;
         }
+        // Once this returns, no in-flight frame can still be using the previous sampler's texture, so it can be disposed.
+        lock (_frameLock) { }
         RequestFrame();
     }
 
@@ -89,12 +92,15 @@ public sealed class GlassRenderer : IDisposable
             var needMore = false;
             try
             {
-                var view = sampler?.View;
-                foreach (var w in windows)
+                lock (_frameLock)
                 {
-                    needMore |= w.RenderFrame(dt, now, view, sampler?.Width ?? 0, sampler?.Height ?? 0);
+                    var view = sampler?.View;
+                    foreach (var w in windows)
+                    {
+                        needMore |= w.RenderFrame(dt, now, view, sampler?.Width ?? 0, sampler?.Height ?? 0);
+                    }
+                    FramesRendered++;
                 }
-                FramesRendered++;
             }
             catch (Exception ex)
             {

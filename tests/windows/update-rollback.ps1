@@ -53,7 +53,7 @@ function Publish($version, $dir, [switch]$Broken) {
     if ($Broken) { 'crash' | Set-Content (Join-Path $dir 'fault-crash-on-start.txt') }
 }
 function Pack($version, $dir, $feed) {
-    X vpk @('pack', '--packId', 'DZAWinMac', '--packVersion', $version, '--packDir', $dir, '--mainExe', 'DZAWinMac.exe', '--outputDir', $feed, '--channel', 'developer', '--icon', "$Repo\src\DZA.Shell\Assets\dza.ico")
+    X vpk @('pack', '--packId', 'DZAWinMac', '--packVersion', $version, '--packDir', $dir, '--mainExe', 'DZAWinMac.exe', '--runtime', 'win-x64', '--outputDir', $feed, '--channel', 'developer', '--icon', "$Repo\src\DZA.Shell\Assets\dza.ico")
 }
 function Manifest($version, $feed) {
     $m = Join-Path $feed 'update-manifest.developer.json'

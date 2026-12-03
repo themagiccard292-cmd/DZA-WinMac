@@ -85,6 +85,13 @@ if (-not $finished) { Result 'smoke-run' 'FAIL' 'smoke run did not finish in tim
 }
 Start-Sleep -Seconds 1
 if (-not $p.HasExited) { Result 'smoke-exit' 'FAIL' 'app did not exit after the smoke run'; $p | Stop-Process -Force }
+elseif ($p.ExitCode -ne 0) {
+    Result 'smoke-exit' 'FAIL' ("exit code {0} (0x{1:X8}) - the app crashed or failed" -f $p.ExitCode, $p.ExitCode)
+    $applog = Join-Path $env:LOCALAPPDATA 'DZAWinMacData\logs\app.log'
+    if (Test-Path $applog) { Write-Host '::group::app.log tail'; Get-Content $applog -Tail 80; Write-Host '::endgroup::' }
+    Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = '.NET Runtime', 'Application Error' } -MaxEvents 4 -ErrorAction SilentlyContinue |
+        ForEach-Object { Write-Host '::group::event log'; Write-Host $_.Message; Write-Host '::endgroup::' }
+}
 else { Result 'smoke-exit' 'PASS' "exit code $($p.ExitCode)" }
 
 # screenshot analysis (dock rectangle reported by the app)

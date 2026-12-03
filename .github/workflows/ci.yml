@@ -100,7 +100,7 @@ jobs:
         run: |
           dotnet tool install --global vpk --version 1.2.161
           vpk pack --packId DZAWinMac --packVersion "$DZA_VERSION" --packDir publish --mainExe DZAWinMac.exe \
-                   --outputDir Releases --channel ci --icon src/DZA.Shell/Assets/dza.ico \
+                   --runtime win-x64 --outputDir Releases --channel ci --icon src/DZA.Shell/Assets/dza.ico \
                    --packTitle "DZA WinMac" --packAuthors "Dean and Aiden"
 
       - name: Assemble tester bundle

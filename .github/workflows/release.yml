@@ -108,7 +108,7 @@ jobs:
           # Authenticode: no certificate is assumed. When one is configured (see docs/SIGNING.md) pass --signParams here.
           # SmartScreen is never bypassed; an unsigned build simply shows its normal warning.
           vpk pack --packId DZAWinMac --packVersion "${{ steps.ver.outputs.version }}" --packDir publish --mainExe DZAWinMac.exe \
-                   --outputDir Releases --channel "$CHANNEL" --icon src/DZA.Shell/Assets/dza.ico \
+                   --runtime win-x64 --outputDir Releases --channel "$CHANNEL" --icon src/DZA.Shell/Assets/dza.ico \
                    --packTitle "DZA WinMac" --packAuthors "Dean and Aiden"
           ls -la Releases
 

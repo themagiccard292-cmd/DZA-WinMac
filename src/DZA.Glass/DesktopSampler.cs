@@ -41,6 +41,7 @@ public sealed class DesktopSampler : IDisposable
     private readonly TimeSpan _minFrameInterval;
     private readonly Lock _gate = new();
     private readonly ManualResetEventSlim _run = new(false);
+    private readonly ManualResetEventSlim _parked = new(true);   // set while the worker is idle and owns no duplication
     private Thread? _thread;
     private volatile bool _disposed;
     private IDXGIOutputDuplication? _duplication;
@@ -89,13 +90,20 @@ public sealed class DesktopSampler : IDisposable
         _run.Set();
     }
 
-    /// <summary>Stops capture and releases the duplication so no frames are acquired while idle.</summary>
+    /// <summary>
+    /// Stops capture and releases the duplication so no frames are acquired while idle. The duplication COM object is
+    /// only ever used and released on the worker thread (releasing it from another thread while the worker is inside
+    /// AcquireNextFrame/ReleaseFrame is a use-after-release), so this signals the worker and waits for it to park.
+    /// </summary>
     public void Stop()
     {
         _run.Reset();
+        if (_thread is not null && Environment.CurrentManagedThreadId != _thread.ManagedThreadId)
+        {
+            _parked.Wait(TimeSpan.FromSeconds(2));
+        }
         lock (_gate)
         {
-            ReleaseDuplication();
             if (Status != SamplerStatus.Unavailable)
             {
                 Status = SamplerStatus.Stopped;
@@ -109,17 +117,21 @@ public sealed class DesktopSampler : IDisposable
         var lastCopy = DateTime.MinValue;
         while (!_disposed)
         {
-            _run.Wait();
-            if (_disposed)
+            if (!_run.IsSet)
             {
-                return;
+                // Idle: release the duplication on THIS thread, then sleep until started again.
+                lock (_gate) { ReleaseDuplication(); }
+                _parked.Set();
+                _run.Wait();
+                _parked.Reset();
+                continue;
             }
 
             try
             {
                 if (_duplication is null && !TryCreate())
                 {
-                    Thread.Sleep(backoff);
+                    Nap(backoff);
                     backoff = TimeSpan.FromSeconds(Math.Min(30, backoff.TotalSeconds * 2));
                     continue;
                 }
@@ -145,7 +157,7 @@ public sealed class DesktopSampler : IDisposable
                         ReleaseDuplication();
                         Status = SamplerStatus.Suspended;
                     }
-                    Thread.Sleep(backoff);
+                    Nap(backoff);
                     backoff = TimeSpan.FromSeconds(Math.Min(30, backoff.TotalSeconds * 2));
                     continue;
                 }
@@ -153,7 +165,7 @@ public sealed class DesktopSampler : IDisposable
                 {
                     _log.Warn("sampler", $"AcquireNextFrame failed (0x{hr.Code:X8}).");
                     lock (_gate) { ReleaseDuplication(); Status = SamplerStatus.Suspended; }
-                    Thread.Sleep(backoff);
+                    Nap(backoff);
                     continue;
                 }
 
@@ -178,8 +190,18 @@ public sealed class DesktopSampler : IDisposable
             {
                 _log.Error("sampler", "Desktop sampler loop error; pausing.", ex);
                 lock (_gate) { ReleaseDuplication(); Status = SamplerStatus.Suspended; }
-                Thread.Sleep(backoff);
+                Nap(backoff);
             }
+        }
+    }
+
+    /// <summary>Sleeps in short steps so <see cref="Stop"/> and <see cref="Dispose"/> are never kept waiting by a long backoff.</summary>
+    private void Nap(TimeSpan duration)
+    {
+        var end = DateTime.UtcNow + duration;
+        while (_run.IsSet && !_disposed && DateTime.UtcNow < end)
+        {
+            Thread.Sleep(50);
         }
     }
 
@@ -292,10 +314,13 @@ public sealed class DesktopSampler : IDisposable
     {
         _disposed = true;
         _run.Set();
-        _thread?.Join(1500);
+        var exited = _thread?.Join(TimeSpan.FromSeconds(3)) ?? true;
         lock (_gate)
         {
-            ReleaseDuplication();
+            if (exited)
+            {
+                ReleaseDuplication();   // never release a COM object another thread may still be inside
+            }
             _view?.Dispose();
             _texture?.Dispose();
             _view = null;

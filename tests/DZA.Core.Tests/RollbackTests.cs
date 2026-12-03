@@ -9,7 +9,11 @@ public class RollbackTests : IDisposable
 
     public RollbackTests() => Directory.CreateDirectory(_dir);
 
-    public void Dispose() => Directory.Delete(_dir, recursive: true);
+    public void Dispose()
+    {
+        Directory.Delete(_dir, recursive: true);
+        GC.SuppressFinalize(this);
+    }
 
     private static UpdateTransaction Tx(UpdateTxState s = UpdateTxState.Applying, int attempts = 0, DateTimeOffset? updated = null) =>
         new() { FromVersion = "1.0.0", ToVersion = "1.1.0", State = s, RollbackAttempts = attempts, UpdatedUtc = updated ?? Now };
