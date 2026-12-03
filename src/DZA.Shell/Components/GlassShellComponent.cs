@@ -277,6 +277,7 @@ public sealed class GlassShellComponent(
         CreateMenuBar(monitor, cfg, plan);
 
         // The user's own wallpaper becomes the glass backdrop (read from its file; no screen capture involved).
+        log.Info("glass", "Starting wallpaper backdrop and Dock controller.");
         _wallpaper = new WallpaperTexture(_device);
         _renderer.SetWallpaper(_wallpaper);
         _wallpaperTimer = new System.Threading.Timer(_ => ReloadWallpaper(), null, TimeSpan.Zero, TimeSpan.FromSeconds(15));

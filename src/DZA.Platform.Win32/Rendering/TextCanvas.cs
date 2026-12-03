@@ -136,7 +136,7 @@ public sealed unsafe class TextCanvas : IDisposable
     /// <summary>Pixel size of the text in the given font.</summary>
     public (int Width, int Height) Measure(string text, string face, int px, int weight)
     {
-        if (text.Length == 0)
+        if (text.Length == 0 || _disposed)
         {
             return (0, px);
         }
@@ -160,7 +160,7 @@ public sealed unsafe class TextCanvas : IDisposable
     /// <summary>Draws text with its top-left corner at (x, y) in <paramref name="rgb"/> (0xRRGGBB) at the given opacity.</summary>
     public void DrawText(string text, string face, int px, int weight, int x, int y, uint rgb, float opacity = 1f)
     {
-        if (text.Length == 0)
+        if (text.Length == 0 || _disposed)
         {
             return;
         }
