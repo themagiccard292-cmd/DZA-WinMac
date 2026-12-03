@@ -209,6 +209,8 @@ internal static class Program
     {
         log.Warn("guard", $"Version {tx.ToVersion} did not become healthy; rolling back to {tx.FromVersion}.");
         var installRoot = string.IsNullOrEmpty(tx.UpdateExePath) ? null : Path.GetDirectoryName(tx.UpdateExePath);
+        var installers = Process.GetProcessesByName("Update").Length;
+        log.Info("guard", $"Before rollback: {Process.GetProcessesByName("DZAWinMac").Length} DZAWinMac process(es), {installers} installer (Update.exe) process(es) running.");
         foreach (var p in Process.GetProcessesByName("DZAWinMac"))
         {
             // Only our own, possibly hung, processes from the install folder (never this tool's own process).

@@ -44,6 +44,10 @@ function Dump($label) {
     Write-Host "--- processes"; Get-Process DZAWinMac, dza-recover, Update -ErrorAction SilentlyContinue | ForEach-Object { Write-Host (" {0} {1}" -f $_.Name, $_.Id) }
     Get-ChildItem (Join-Path $data 'logs') -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- log $($_.Name)"; Get-Content $_.FullName -Tail 60 }
     Get-ChildItem (Join-Path $data 'state\*.json') -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_.FullName -Raw }
+    Write-Host "--- install root (with times) and installer logs"
+    Get-ChildItem $install -Force -ErrorAction SilentlyContinue | ForEach-Object { Write-Host (" {0}  {1:HH:mm:ss}" -f $_.Name, $_.LastWriteTime) }
+    Get-ChildItem $install -Filter '*.log' -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $($_.FullName)"; Get-Content $_.FullName -Tail 60 }
+    Write-Host ("fault file in current: {0}; DZAWinMac.dll time: {1:HH:mm:ss}" -f (Test-Path (Join-Path $install 'current\fault-crash-on-start.txt')), (Get-Item (Join-Path $install 'current\DZAWinMac.dll') -ErrorAction SilentlyContinue).LastWriteTime)
     Write-Host "--- current folder: $((Get-ChildItem (Join-Path $install 'current') -ErrorAction SilentlyContinue | Measure-Object).Count) entries; sq.version:"
     Get-Content (Join-Path $install 'current\sq.version') -TotalCount 6 -ErrorAction SilentlyContinue
     Write-Host '--- try starting the installed app by hand'
