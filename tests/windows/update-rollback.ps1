@@ -29,6 +29,16 @@ function KillAll { Get-Process DZAWinMac, dza-recover, Update, DZAWinMac-develop
 function Wipe { KillAll; Remove-Item $install, $data -Recurse -Force -ErrorAction SilentlyContinue }
 function AppLog { $f = Join-Path $data 'logs\app.log'; if (Test-Path $f) { Get-Content $f -Raw } else { '' } }
 function Tx { $f = Join-Path $data 'state\update-transaction.json'; if (Test-Path $f) { Get-Content $f -Raw | ConvertFrom-Json } else { $null } }
+function Dump($label) {
+    Write-Host "::group::DIAG $label"
+    Write-Host "--- install dir"; Get-ChildItem $install -ErrorAction SilentlyContinue | ForEach-Object { Write-Host (" {0}  {1}" -f $_.Name, $_.Length) }
+    Write-Host "--- packages"; Get-ChildItem (Join-Path $install 'packages') -ErrorAction SilentlyContinue | ForEach-Object { Write-Host (" {0}" -f $_.Name) }
+    Write-Host "--- state"; Get-ChildItem (Join-Path $data 'state') -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host (" {0}" -f $_.FullName.Substring($data.Length)) }
+    Write-Host "--- processes"; Get-Process DZAWinMac, dza-recover, Update -ErrorAction SilentlyContinue | ForEach-Object { Write-Host (" {0} {1}" -f $_.Name, $_.Id) }
+    Get-ChildItem (Join-Path $data 'logs') -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- log $($_.Name)"; Get-Content $_.FullName -Tail 60 }
+    Get-ChildItem (Join-Path $data 'state\*.json') -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_.FullName -Raw }
+    Write-Host '::endgroup::'
+}
 function X { param($exe, [string[]]$a) & $exe @a; if ($LASTEXITCODE -ne 0) { throw "$exe $($a -join ' ') failed ($LASTEXITCODE)" } }
 
 # ---- build tools, test key, packages --------------------------------------------------------------------------
@@ -77,6 +87,7 @@ try {
     InstallV1AndStart $feedA
     Result 'A-installed-v1' 'PASS' 'Velopack Setup installed v1 and the installed app started'
     $updated = WaitFor { (AppLog) -match [regex]::Escape("$v2 starting") } 150
+    if (-not $updated) { Dump 'A (no update seen)' }
     Result 'A-auto-update-to-v2' ($(if ($updated) { 'PASS' } else { 'FAIL' })) "log shows v2 running: $updated"
     if ($updated) {
         $committed = WaitFor { (Tx).State -eq 'Committed' } 60
@@ -93,7 +104,9 @@ try {
     Result 'B-installed-v1' ($(if ($logV1) { 'PASS' } else { 'FAIL' })) 'v1 running before the update'
     $began = WaitFor { (Tx).State -eq 'Applying' } 90
     Result 'B-update-began' ($(if ($began) { 'PASS' } else { 'FAIL' })) ("transaction recorded before apply: $began")
+    if (-not $began) { Dump 'B (update never began)' }
     $rolled = WaitFor { (Tx).State -eq 'RolledBack' } 240
+    if (-not $rolled) { Dump 'B (no rollback)' }
     Result 'B-rolled-back' ($(if ($rolled) { 'PASS' } else { 'FAIL' })) ("transaction state: " + (Tx).State + " / " + (Tx).Reason)
     $backOnV1 = WaitFor { ([regex]::Matches((AppLog), [regex]::Escape("$v1 starting"))).Count -ge 2 } 60
     Result 'B-previous-version-running-again' ($(if ($backOnV1) { 'PASS' } else { 'FAIL' })) "v1 started again after the failed update: $backOnV1"

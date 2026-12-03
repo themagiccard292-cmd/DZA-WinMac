@@ -2,9 +2,14 @@ name: Release
 
 # Fully automatic. Merging into a channel branch releases that channel:
 #   release -> Stable      beta -> Beta (pre-release)      develop -> Developer (pre-release)
-# Update metadata (the signed manifest) is uploaded LAST, after everything else is built, tested, uploaded and
-# verified. Any failure before that point means no user on any channel is offered anything.
-# Protect these three branches (PR + required checks only); see docs/RELEASING.md.
+#
+# SOURCE STAYS PRIVATE. Build artifacts are published to a SEPARATE PUBLIC repository (vars.DZA_RELEASES_REPO,
+# default themagiccard292-cmd/DZAWinMac-Releases) that holds only installers, update packages, signed manifests,
+# checksums and release notes. See docs/DISTRIBUTION.md.
+#
+# DRY RUN BY DEFAULT: until the repository variable DZA_PUBLISH_ENABLED is set to 'true' this workflow builds, tests,
+# packages, signs and verifies everything but publishes NOTHING (the verified assets are kept as a workflow artifact).
+# Update metadata (the signed manifest) is uploaded LAST, after everything else is built, uploaded and verified.
 on:
   push:
     branches: [release, beta, develop]
@@ -24,17 +29,19 @@ jobs:
   release:
     name: Build, verify and publish
     runs-on: windows-latest
-    # Environment secrets (signing key) are only exposed to jobs on these branches. Add required reviewers to
-    # the 'release' environment for a manual approval gate on Stable.
+    # Environment secrets are only exposed to jobs on these branches. Add required reviewers to the 'release'
+    # environment for a manual approval gate on Stable. The two environments hold DIFFERENT signing keys.
     environment: ${{ github.ref_name == 'release' && 'release' || 'prerelease' }}
     permissions:
-      contents: write
+      contents: write   # only to create the version tag in THIS repo; releases go to the public repo with its own token
     defaults:
       run:
         shell: bash
     env:
-      GH_TOKEN: ${{ github.token }}
       CHANNEL: ${{ github.ref_name == 'release' && 'stable' || (github.ref_name == 'beta' && 'beta' || 'developer') }}
+      KEY_PURPOSE: ${{ github.ref_name == 'release' && 'prod' || 'dev' }}
+      DIST_REPO: ${{ vars.DZA_RELEASES_REPO || 'themagiccard292-cmd/DZAWinMac-Releases' }}
+      PUBLISH: ${{ vars.DZA_PUBLISH_ENABLED == 'true' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,10 +60,22 @@ jobs:
           VERSION=$(dotnet tools-out/dza-tools.dll next-version --channel "$CHANNEL" --repo .)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Releasing $VERSION on channel $CHANNEL"
+          echo "Releasing $VERSION on channel $CHANNEL (publish enabled: $PUBLISH)"
           if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
             echo "::error::Tag v$VERSION already exists; refusing to overwrite a released version."; exit 1
           fi
+
+      - name: Check the trusted keys compiled into this build
+        run: |
+          KEYS=src/DZA.Shell/Assets/update-public-keys.txt
+          if [ "$KEY_PURPOSE" = "prod" ]; then
+            # A Stable build must trust ONLY production keys: the development key must not be able to sign a Stable update.
+            grep -v -E '^[[:space:]]*dev[[:space:]]' "$KEYS" > keys.tmp && cp keys.tmp "$KEYS"
+            grep -q -E '^[[:space:]]*prod[[:space:]]+[A-Za-z0-9+/=]+' "$KEYS" || { echo "::error::No production public key is configured in update-public-keys.txt. Stable is not enabled. See docs/KEY-MANAGEMENT.md."; exit 1; }
+          else
+            grep -q -E '^[[:space:]]*(dev|prod)[[:space:]]+[A-Za-z0-9+/=]+' "$KEYS" || { echo "::error::No public signing key is configured in update-public-keys.txt. See docs/KEY-MANAGEMENT.md."; exit 1; }
+          fi
+          grep -v '^[[:space:]]*#' "$KEYS" | awk '{print $1}'
 
       - name: Build (warnings are errors)
         run: dotnet build DZAWinMac.slnx -c Release -p:DzaVersion=${{ steps.ver.outputs.version }}
@@ -80,25 +99,49 @@ jobs:
           & $fxc.FullName /nologo /T vs_5_0 /E VSMain /Fo $out src\DZA.Glass\Shaders\Glass.hlsl; if ($LASTEXITCODE -ne 0) { throw "vs failed" }
           & $fxc.FullName /nologo /T ps_5_0 /E PSMain /Fo $out src\DZA.Glass\Shaders\Glass.hlsl; if ($LASTEXITCODE -ne 0) { throw "ps failed" }
 
-      - name: Publish self-contained win-x64
-        run: dotnet publish src/DZA.Shell -c Release -r win-x64 --self-contained -p:DzaVersion=${{ steps.ver.outputs.version }} -o publish
+      - name: Publish self-contained win-x64 (no debug symbols in distributed files)
+        run: dotnet publish src/DZA.Shell -c Release -r win-x64 --self-contained -p:DzaVersion=${{ steps.ver.outputs.version }} -p:DebugType=None -p:DebugSymbols=false -o publish
 
       - name: Package with Velopack
         run: |
           dotnet tool install --global vpk --version 1.2.161
-          # Code signing: no certificate is assumed. When one is configured (see docs/SIGNING.md) pass --signParams here.
+          # Authenticode: no certificate is assumed. When one is configured (see docs/SIGNING.md) pass --signParams here.
           # SmartScreen is never bypassed; an unsigned build simply shows its normal warning.
           vpk pack --packId DZAWinMac --packVersion "${{ steps.ver.outputs.version }}" --packDir publish --mainExe DZAWinMac.exe \
                    --outputDir Releases --channel "$CHANNEL" --icon src/DZA.Shell/Assets/dza.ico \
                    --packTitle "DZA WinMac" --packAuthors "Dean and Aiden"
           ls -la Releases
 
-      - name: Release notes
+      - name: Asset allowlist (nothing but installers and update packages may leave the private repo)
         run: |
+          bad=0
+          for f in Releases/*; do
+            n=$(basename "$f")
+            case "$n" in
+              *Setup.exe|*Portable.zip|*.nupkg|RELEASES*|releases.*.json|assets.*.json) ;;
+              *) echo "::error::Unexpected file in release output: $n"; bad=1 ;;
+            esac
+          done
+          # Defence in depth: no debug symbols, source, keys, logs or env files inside the packages themselves.
+          for p in Releases/*.nupkg; do
+            if unzip -l "$p" | grep -i -E '\.(pdb|cs|csproj|slnx?|pem|pfx|key|b64|log|env)$|PRIVATE|\.git/' ; then
+              echo "::error::Forbidden content inside $p"; bad=1
+            fi
+          done
+          [ "$bad" = 0 ] || exit 1
+
+      - name: Release notes (sanitised public text)
+        run: |
+          # Only conventional feat/fix/perf subjects are published, nothing else from the private history.
           LAST=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
           RANGE=${LAST:+$LAST..}HEAD
-          { echo "## DZA WinMac ${{ steps.ver.outputs.version }} ($CHANNEL)"; echo;
-            git log "$RANGE" --no-merges --format='- %s'; } > notes.md
+          { echo "## DZA WinMac ${{ steps.ver.outputs.version }} ($CHANNEL)"; echo
+            echo "Unsigned test build: Windows SmartScreen will show a warning. Update manifests are signed separately (ECDSA)."; echo
+            git log "$RANGE" --no-merges --format='%s' \
+              | grep -E '^(feat|fix|perf)(\([a-z0-9-]+\))?!?: ' \
+              | sed -E 's/^(feat|fix|perf)(\([a-z0-9-]+\))?!?: /- \1: /' \
+              | cut -c1-200 | sort -u
+          } > notes.md
           cat notes.md
 
       - name: Create and sign update manifest
@@ -106,43 +149,79 @@ jobs:
           DZA_UPDATE_SIGNING_KEY: ${{ secrets.DZA_UPDATE_SIGNING_KEY }}
         run: |
           if [ -z "$DZA_UPDATE_SIGNING_KEY" ]; then
-            echo "::error::DZA_UPDATE_SIGNING_KEY is not configured for this environment. Nothing will be published. See docs/RELEASING.md."; exit 1
+            echo "::error::DZA_UPDATE_SIGNING_KEY is not configured for this environment. Nothing will be published. See docs/KEY-MANAGEMENT.md."; exit 1
           fi
-          URL="https://github.com/${{ github.repository }}/releases/tag/${{ steps.ver.outputs.tag }}"
+          URL="https://github.com/$DIST_REPO/releases/tag/${{ steps.ver.outputs.tag }}"
           dotnet tools-out/dza-tools.dll make-manifest --channel "$CHANNEL" --version "${{ steps.ver.outputs.version }}" \
               --packages Releases --notes-file notes.md --release-url "$URL" --out "update-manifest.$CHANNEL.json"
           dotnet tools-out/dza-tools.dll sign --manifest "update-manifest.$CHANNEL.json" --out "update-manifest.$CHANNEL.json.sig"
 
-      - name: Verify signature against the key embedded in the app
+      - name: Verify signature with the key embedded in this build, and that the key has the right purpose
         run: |
           dotnet tools-out/dza-tools.dll verify --manifest "update-manifest.$CHANNEL.json" --sig "update-manifest.$CHANNEL.json.sig" \
-              --channel "$CHANNEL" --keys-file src/DZA.Shell/Assets/update-public-keys.txt
+              --channel "$CHANNEL" --keys-file src/DZA.Shell/Assets/update-public-keys.txt --require-purpose "$KEY_PURPOSE"
 
-      - name: Create DRAFT release and upload packages (not yet visible to updaters)
+      - name: Checksums
+        run: (cd Releases && sha256sum * > ../SHA256SUMS.txt) && cat SHA256SUMS.txt
+
+      - name: Keep the verified release assets (always, also for dry runs)
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ steps.ver.outputs.version }}${{ env.PUBLISH != 'true' && '-DRYRUN' || '' }}
+          path: |
+            Releases/*
+            update-manifest.*
+            SHA256SUMS.txt
+            notes.md
+          retention-days: 30
+
+      - name: Dry run stops here
+        if: env.PUBLISH != 'true'
         run: |
+          echo "::notice::DZA_PUBLISH_ENABLED is not true - built, tested, packaged, signed and verified; NOTHING was published."
+
+      - name: Create DRAFT release in the public repo and upload packages (not yet visible to updaters)
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.DZA_RELEASES_TOKEN }}
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo "::error::DZA_RELEASES_TOKEN is not configured; see docs/DISTRIBUTION.md"; exit 1; }
           FLAGS="--draft"
           [ "$CHANNEL" != "stable" ] && FLAGS="$FLAGS --prerelease"
-          gh release create "${{ steps.ver.outputs.tag }}" $FLAGS --target "${{ github.sha }}" \
+          gh release create "${{ steps.ver.outputs.tag }}" --repo "$DIST_REPO" $FLAGS \
               --title "DZA WinMac ${{ steps.ver.outputs.version }}" --notes-file notes.md
-          gh release upload "${{ steps.ver.outputs.tag }}" Releases/* --clobber
-          (cd Releases && sha256sum * > ../SHA256SUMS.txt)
-          gh release upload "${{ steps.ver.outputs.tag }}" SHA256SUMS.txt --clobber
+          gh release upload "${{ steps.ver.outputs.tag }}" --repo "$DIST_REPO" Releases/* SHA256SUMS.txt --clobber
 
       - name: Upload signed manifest LAST
-        run: gh release upload "${{ steps.ver.outputs.tag }}" "update-manifest.$CHANNEL.json" "update-manifest.$CHANNEL.json.sig" --clobber
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.DZA_RELEASES_TOKEN }}
+        run: gh release upload "${{ steps.ver.outputs.tag }}" --repo "$DIST_REPO" "update-manifest.$CHANNEL.json" "update-manifest.$CHANNEL.json.sig" --clobber
 
       - name: Re-download and verify what was published
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.DZA_RELEASES_TOKEN }}
         run: |
           mkdir verify && cd verify
-          gh release download "${{ steps.ver.outputs.tag }}" --pattern "update-manifest.*" --pattern "*.nupkg"
+          gh release download "${{ steps.ver.outputs.tag }}" --repo "$DIST_REPO" --pattern "update-manifest.*" --pattern "*.nupkg"
           cd ..
           dotnet tools-out/dza-tools.dll verify --manifest "verify/update-manifest.$CHANNEL.json" --sig "verify/update-manifest.$CHANNEL.json.sig" \
-              --channel "$CHANNEL" --keys-file src/DZA.Shell/Assets/update-public-keys.txt
+              --channel "$CHANNEL" --keys-file src/DZA.Shell/Assets/update-public-keys.txt --require-purpose "$KEY_PURPOSE"
           for f in verify/*.nupkg; do
             n=$(basename "$f"); want=$(grep -i "\"$n\"" -A1 "verify/update-manifest.$CHANNEL.json" | grep -i sha256 | sed 's/.*: *"\(.*\)".*/\1/')
             got=$(sha256sum "$f" | cut -d' ' -f1)
             [ "${want,,}" = "${got,,}" ] || { echo "::error::Hash mismatch for $n"; exit 1; }
           done
 
+      - name: Tag the source commit in the private repo (version history)
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/${{ github.repository }}/git/refs" -f ref="refs/tags/${{ steps.ver.outputs.tag }}" -f sha="${{ github.sha }}"
+
       - name: Publish release (makes it visible to updaters)
-        run: gh release edit "${{ steps.ver.outputs.tag }}" --draft=false
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.DZA_RELEASES_TOKEN }}
+        run: gh release edit "${{ steps.ver.outputs.tag }}" --repo "$DIST_REPO" --draft=false
