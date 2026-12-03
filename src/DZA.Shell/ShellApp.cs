@@ -28,6 +28,7 @@ internal sealed partial class ShellApp : IDisposable
     private readonly WatchdogComponent _watchdog;
     private readonly GlassShellComponent _glass;
     private readonly SpotlightController _spotlight;
+    private readonly ControlCenterController _controlCenter;
     private readonly List<int> _featureKeys = [];
     private readonly ShellController _controller;
     private readonly UpdateService _updates;
@@ -61,6 +62,8 @@ internal sealed partial class ShellApp : IDisposable
         _glass = new GlassShellComponent(_host, () => _config, log);
         _spotlight = new SpotlightController(_glass);
         _glass.SearchRequested = () => _host.Post(_spotlight.Toggle);
+        _controlCenter = new ControlCenterController(_glass, SetDarkMode);
+        _glass.ControlCenterRequested = () => _host.Post(_controlCenter.Toggle);
         var taskbar = new TaskbarComponent(() => _config.Taskbar.Mode, _journal,
             new TaskbarAutoHideChange(new Win32TaskbarState()), log, () => _watchdog.IsArmed);
         // Order: watchdog first (precondition), dock visible, taskbar hidden last. Disabled in reverse.
@@ -186,6 +189,7 @@ internal sealed partial class ShellApp : IDisposable
     {
         UnregisterFeatureKeys();
         _spotlight.Hide();
+        _controlCenter.Hide();
         await _controller.DisableAsync().ConfigureAwait(true);
         _lastResult = "Windows mode (everything restored).";
         Persist(c => c with { General = c.General with { EnvironmentEnabled = false } });
@@ -331,6 +335,13 @@ internal sealed partial class ShellApp : IDisposable
         _glass.ApplyConfig();
     }
 
+    /// <summary>Explicit dark / light choice from Control Center (overrides "follow Windows").</summary>
+    private void SetDarkMode(bool dark)
+    {
+        Persist(c => c with { Appearance = c.Appearance with { Mode = dark ? AppearanceMode.Dark : AppearanceMode.Light } });
+        _glass.ApplyConfig();
+    }
+
     private void CycleAppearance()
     {
         var next = _config.Appearance.Mode switch
@@ -398,6 +409,7 @@ internal sealed partial class ShellApp : IDisposable
         _healthTimer?.Dispose();
         _updates.Dispose();
         _watchdog.Dispose();
+        _controlCenter.Dispose();
         _spotlight.Dispose();
         _glass.Dispose();
         _controller.Dispose();

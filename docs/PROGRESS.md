@@ -21,6 +21,7 @@ real hardware._
 | Real Dock (icons, running dots, pinning, drag-reorder, launch/activate/quit, context menu) | **written, compiles, 12 model tests pass on Linux**; on Windows only the smoke checks (icon extraction, entries, icons loaded) run in CI - behaviour with a real mouse is **NOT TESTED** |
 | Menu bar (logo menu with lock/sleep/restart/shut down, active app + Window menu, battery, search, Control Center, clock) with space reserved via the appbar API | **written and compiles**; CI smoke checks text rendering, bar visibility, work-area reservation and its restoration; looks and behaviour with a real mouse **NOT TESTED** |
 | Spotlight (Ctrl+Alt+Space or menu-bar magnifier): app/recent-file search, calculator, web row | search ranking and calculator **pass** unit tests (26 on Linux); window, typing and icons only smoke-tested on the CI VM; real typing/hotkey **NOT TESTED** |
+| Control Center (Wi-Fi/Bluetooth radios, dark mode, volume + mute, now playing, Settings shortcuts) | **written and compiles**; CI only opens it and reads state (a VM has no radios/speaker); toggles and slider **NOT TESTED** on real hardware |
 | Visual fidelity of the glass, dock feel | **NOT TESTED** (needs a human on a real display) |
 | Real GPU, multi-monitor, mixed DPI, full-screen games, sleep/wake, battery | **NOT TESTED** |
 | Update from the public releases repo | **NOT TESTED** - repo not created (awaiting approval) |

@@ -173,3 +173,11 @@ WM_ACTIVATE
 WM_MOUSEWHEEL
 SetFocus
 WM_SETFOCUS
+CoCreateInstance
+IMMDeviceEnumerator
+IMMDevice
+IAudioEndpointVolume
+MMDeviceEnumerator
+CLSCTX
+EDataFlow
+ERole

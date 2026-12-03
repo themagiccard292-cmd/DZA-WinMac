@@ -125,6 +125,17 @@ internal sealed partial class ShellApp
             _host.Post(() => { _spotlight.Hide(); tcs2.SetResult(); });
             await tcs2.Task.ConfigureAwait(false);
             Add("spotlight-closes", !_spotlight.WindowVisible, "hidden again");
+            // Control Center: opened programmatically; radios/audio/media are read from the real system (a VM usually has none).
+            var tcs3 = new TaskCompletionSource();
+            _host.Post(() => { _controlCenter.Show(); tcs3.SetResult(); });
+            await tcs3.Task.ConfigureAwait(false);
+            await Task.Delay(1500).ConfigureAwait(false);
+            Add("controlcenter-window", _controlCenter.WindowVisible, $"visible={_controlCenter.WindowVisible}");
+            Add("controlcenter-state", true, _controlCenter.Summary);
+            var tcs4 = new TaskCompletionSource();
+            _host.Post(() => { _controlCenter.Hide(); tcs4.SetResult(); });
+            await tcs4.Task.ConfigureAwait(false);
+            Add("controlcenter-closes", !_controlCenter.WindowVisible, "hidden again");
             var runningNow = DZA.Platform.Win32.Shell.WindowEnumerator.RunningApps();
             Add("running-apps-snapshot", true, $"{runningNow.Count} apps with windows: {string.Join(", ", runningNow.Select(a => a.Name).Take(6))}");
             var hidden = (taskbar.GetState() & 1) != 0;
