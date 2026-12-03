@@ -1,11 +1,39 @@
 # Testing a DZA WinMac build on Windows
 
-**This is an unsigned prototype. It has not yet been run on real Windows hardware by its authors** - you are the first
-tester. It is designed so that nothing can stay changed: see "If something goes wrong".
+**This is an unsigned prototype. It has been exercised only on GitHub-hosted Windows virtual machines (see the table below),
+never on real hardware by its authors** - you are the first hardware tester. It is designed so that nothing can stay changed:
+see "If something goes wrong".
+
+## Automated tests vs real hardware tests (what each does and does NOT prove)
+
+| Area | Linux unit tests (166) | Windows CI VM (hosted, software renderer, 1 virtual 1024x768 display) | Real PC (you) |
+|---|---|---|---|
+| Config, journal, update-trust, rollback *logic*, render-plan rules | yes | - | - |
+| Build, warnings-as-errors, dependency scan | - | yes | - |
+| HLSL compile (fxc) and runtime shader compile | - | yes | - |
+| Direct3D 11 init, swap chain, glass window | - | yes (Microsoft Basic Render Driver = software) | **needed** (real GPU) |
+| Glass look: refraction, dispersion, rim light | - | no (only "dock visible" pixel check) | **needed (human eye)** |
+| Dock magnification feel | unit-tested physics only | no | **needed** |
+| Taskbar auto-hide and exact restore, 15 enable/disable cycles | logic only | yes | recommended |
+| Watchdog restores after the app is killed | - | yes (restored in ~0.3 s) | recommended |
+| Emergency hotkey | - | **inconclusive** (synthetic keys) | **needed** |
+| Desktop sampling (Desktop Duplication) and capture exclusion | - | yes on the VM: sampler runs, dock absent from screenshot | **needed** (real GPU, multi-GPU laptops) |
+| Real Velopack install -> signed update -> commit; failed update -> rollback | logic only | see PROGRESS.md for the current result | recommended |
+| Full-screen apps/games, multi-monitor, mixed DPI, sleep/wake, battery | - | **no** | **needed** |
+
+`tests/windows/smoke.ps1` (real app, screenshots, kill test, hotkey) and `tests/windows/update-rollback.ps1` (real installer)
+run in CI and produce PASS / FAIL / INCONCLUSIVE; a green CI run does **not** mean "verified on hardware".
+
+## Rendering modes (Tray -> Settings / config.json `Glass.Mode`)
+
+* **Compatibility (default):** no desktop pixel capture; the glass uses our own wallpaper layer; the dock **is visible** in screenshots and screen sharing.
+* **Maximum Fidelity:** needs `Glass.DesktopSampling` consent; real-time desktop sampling, full refraction, dispersion, rim reflection.
+  **The dock is hidden from screenshots and screen sharing while this mode samples** (Windows limitation, see CAPTURE.md).
+* **Performance:** cheaper shader (no dispersion/reflection), 45 fps cap, minimal background work; for games and weak PCs.
 
 ## Get the build
 
-GitHub -> Actions -> pick a green run -> Artifacts -> `DZAWinMac-test-build-N` (unzip). It contains `*Setup.exe`
+GitHub (private repo) -> Actions -> the newest green **CI** run on branch `claude/amazing-knuth-49xxu5` -> Artifacts -> `DZAWinMac-test-build-N` (unzip; you need access to the private repo). It contains `*Setup.exe`
 (installer), `*Portable.zip` (no install, no updates) and `BUILD-INFO.txt`.
 
 Windows SmartScreen will say "Windows protected your PC" because the build is not code-signed. Only continue if you
