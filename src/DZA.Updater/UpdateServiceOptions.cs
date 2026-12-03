@@ -32,6 +32,9 @@ public sealed record UpdateServiceOptions
     public required string ConfigBackupDirectory { get; init; }
 
     /// <summary>Versions that were rolled back before; they are not offered again automatically.</summary>
+    /// <summary>TEST ONLY: read manifests and packages from this folder instead of GitHub (signatures are still verified).</summary>
+    public string? LocalFeedDirectory { get; init; }
+
     public Func<string, bool> IsKnownBadVersion { get; init; } = static _ => false;
 
     /// <summary>Called right before the installer is asked to apply the update (the shell starts the independent guard here).</summary>

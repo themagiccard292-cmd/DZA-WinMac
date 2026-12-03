@@ -78,6 +78,7 @@ internal sealed partial class ShellApp : IDisposable
             ConfigFile = paths.ConfigFile,
             ConfigBackupDirectory = paths.ConfigBackupDirectory,
             IsKnownBadVersion = _health.IsKnownBad,
+            LocalFeedDirectory = TestHooks.Enabled ? Environment.GetEnvironmentVariable("DZA_TEST_FEED_DIR") : null,
             OnBeforeApply = tx => UpdateLifecycle.LaunchGuard(paths, log, tx),
         }, log);
         _updates.StatusChanged += _ => _host.Post(RefreshTooltip);
@@ -123,7 +124,7 @@ internal sealed partial class ShellApp : IDisposable
         }
 
         // Mark the launch healthy once it has run stably.
-        _healthTimer = new System.Threading.Timer(_ => MarkHealthyAndCommit(), null, TimeSpan.FromSeconds(60), Timeout.InfiniteTimeSpan);
+        _healthTimer = new System.Threading.Timer(_ => MarkHealthyAndCommit(), null, TimeSpan.FromSeconds(TestHooks.HealthySeconds), Timeout.InfiniteTimeSpan);
         _updates.Start();
         RefreshTooltip();
         return UiThread.Run();

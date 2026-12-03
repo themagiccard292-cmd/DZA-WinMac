@@ -21,7 +21,7 @@ public sealed record SignedManifestBlob(byte[] ManifestBytes, byte[] SignatureBy
 ///  * size limits on everything downloaded.
 /// The returned bytes are UNTRUSTED until <c>ManifestVerifier.Verify</c> checks the signature.
 /// </summary>
-public sealed class GitHubManifestClient : IDisposable
+public sealed class GitHubManifestClient : IManifestSource
 {
     private const long MaxDownloadBytes = 512 * 1024;
     private static readonly string[] AllowedHostSuffixes =

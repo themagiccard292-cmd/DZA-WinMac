@@ -279,7 +279,7 @@ public static class GuardPolicy
     public static readonly TimeSpan NeverAppliedAfter = TimeSpan.FromMinutes(10);
     public static readonly TimeSpan RollbackStuckAfter = TimeSpan.FromMinutes(5);
 
-    public static GuardAction Decide(UpdateTransaction? tx, DateTimeOffset now, bool installedAppRunning)
+    public static GuardAction Decide(UpdateTransaction? tx, DateTimeOffset now, bool installedAppRunning, TimeSpan? crashGrace = null)
     {
         if (tx is null)
         {
@@ -303,7 +303,7 @@ public static class GuardPolicy
                     return GuardAction.RollBack;
                 }
                 // Not running and never committed shortly after the apply = it crashed (a clean exit commits first).
-                return age > CrashGrace && !installedAppRunning ? GuardAction.RollBack : GuardAction.Wait;
+                return age > (crashGrace ?? CrashGrace) && !installedAppRunning ? GuardAction.RollBack : GuardAction.Wait;
         }
     }
 }

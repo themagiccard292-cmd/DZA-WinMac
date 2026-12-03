@@ -111,7 +111,7 @@ internal static class Program
         {
             var tx = store.Load();
             var installRoot = string.IsNullOrEmpty(tx?.UpdateExePath) ? null : Path.GetDirectoryName(tx.UpdateExePath);
-            var action = GuardPolicy.Decide(tx, DateTimeOffset.UtcNow, InstalledAppRunning(installRoot));
+            var action = GuardPolicy.Decide(tx, DateTimeOffset.UtcNow, InstalledAppRunning(installRoot), TestGuardGrace());
             switch (action)
             {
                 case GuardAction.Exit:
@@ -125,6 +125,13 @@ internal static class Program
             }
         }
     }
+
+    /// <summary>Automated-test hook only (needs DZA_ALLOW_TEST_HOOKS=1): shortens the crash grace period.</summary>
+    private static TimeSpan? TestGuardGrace() =>
+        Environment.GetEnvironmentVariable("DZA_ALLOW_TEST_HOOKS") == "1" &&
+        int.TryParse(Environment.GetEnvironmentVariable("DZA_TEST_GUARD_GRACE_SECONDS"), out var s) && s is > 0 and < 600
+            ? TimeSpan.FromSeconds(s)
+            : null;
 
     private static bool InstalledAppRunning(string? installRoot)
     {

@@ -16,7 +16,9 @@ internal static class Program
         // Velopack must run first: it handles install/update/uninstall hooks and exits when invoked by the installer.
         // Before an update or uninstall we undo anything we changed, so Windows is never left modified.
         // Test hook for the automated rollback test: only honoured when explicitly allowed by the test harness.
-        if (Environment.GetEnvironmentVariable("DZA_ALLOW_FAULT_INJECTION") == "1" &&
+        var testHooks = Environment.GetEnvironmentVariable("DZA_ALLOW_TEST_HOOKS") == "1";
+        Dialogs.Suppressed = testHooks;
+        if (testHooks &&
             File.Exists(Path.Combine(AppContext.BaseDirectory, "fault-crash-on-start.txt")))
         {
             Environment.FailFast("Injected start-up crash (rollback test).");

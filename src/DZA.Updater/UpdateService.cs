@@ -20,7 +20,7 @@ public sealed class UpdateService : IDisposable
 {
     private readonly UpdateServiceOptions _options;
     private readonly IDiagnosticLog _log;
-    private readonly GitHubManifestClient _manifests;
+    private readonly IManifestSource _manifests;
     private readonly SemanticVersion _current;
     private readonly SemaphoreSlim _checkGate = new(1, 1);
     private readonly CancellationTokenSource _cts = new();
@@ -39,7 +39,9 @@ public sealed class UpdateService : IDisposable
         _options = options;
         _log = log;
         _current = SemanticVersion.TryParse(options.CurrentVersion, out var v) ? v : SemanticVersion.Parse("0.0.0");
-        _manifests = new GitHubManifestClient(options.GitHubOwner, options.GitHubRepo, options.TokenProvider);
+        _manifests = options.LocalFeedDirectory is { Length: > 0 } feed
+            ? new DirectoryManifestSource(feed)
+            : new GitHubManifestClient(options.GitHubOwner, options.GitHubRepo, options.TokenProvider);
         Status = new UpdateStatus(UpdatePhase.Idle, options.CurrentVersion);
     }
 
@@ -351,6 +353,14 @@ public sealed class UpdateService : IDisposable
     private UpdateManager CreateManager(UpdateConfig cfg)
     {
         var prerelease = cfg.Channel != UpdateChannel.Stable;
+        if (_options.LocalFeedDirectory is { Length: > 0 } feedDir)
+        {
+            return new UpdateManager(feedDir, new UpdateOptions
+            {
+                ExplicitChannel = cfg.Channel.ToString().ToLowerInvariant(),
+                AllowVersionDowngrade = false,
+            });
+        }
         var source = new GithubSource($"https://github.com/{_options.GitHubOwner}/{_options.GitHubRepo}",
             _options.TokenProvider(), prerelease);
         return new UpdateManager(source, new UpdateOptions

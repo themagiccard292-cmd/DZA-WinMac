@@ -127,3 +127,25 @@ jobs:
           path: diag/
           retention-days: 14
           if-no-files-found: ignore
+
+  update-rollback-e2e:
+    name: Update + rollback end-to-end (Windows, real installer)
+    runs-on: windows-latest
+    continue-on-error: true   # informational until the owners decide to gate on it
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Install Velopack CLI
+        run: dotnet tool install --global vpk --version 1.2.161
+      - name: Run the scripted update and rollback scenarios
+        shell: pwsh
+        run: ./tests/windows/update-rollback.ps1 -Work "$PWD\e2e-work" -Out "$PWD\e2e-out"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-rollback-e2e-${{ github.run_number }}
+          path: e2e-out/
+          retention-days: 14
+          if-no-files-found: ignore
