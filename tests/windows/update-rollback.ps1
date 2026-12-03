@@ -92,8 +92,9 @@ try {
     if ($updated) {
         $committed = WaitFor { (Tx).State -eq 'Committed' } 60
         Result 'A-update-committed' ($(if ($committed) { 'PASS' } else { 'FAIL' })) ("transaction state: " + (Tx).State)
-        $kg = @(Get-ChildItem (Join-Path $data 'state\known-good') -Filter '*.nupkg' -ErrorAction SilentlyContinue)
-        Result 'A-known-good-is-v2' ($(if ($kg.Count -eq 1 -and $kg[0].Name -like "*$v2*") { 'PASS' } else { 'FAIL' })) (($kg | ForEach-Object Name) -join ', ')
+        $kgIndex = Join-Path $data 'state\known-good\known-good.json'
+        $kgText = if (Test-Path $kgIndex) { Get-Content $kgIndex -Raw } else { '' }
+        Result 'A-known-good-is-v2' ($(if ($kgText -match [regex]::Escape($v2)) { 'PASS' } else { 'FAIL' })) ($kgText -replace '\s+', ' ')
     }
     New-Item -ItemType Directory -Force "$Out\A" | Out-Null; Copy-Item "$data\logs" "$Out\A\logs" -Recurse -ErrorAction SilentlyContinue
     KillAll

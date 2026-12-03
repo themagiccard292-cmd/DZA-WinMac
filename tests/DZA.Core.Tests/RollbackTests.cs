@@ -123,6 +123,66 @@ public class RollbackTests : IDisposable
         Assert.Null(store.TryGet());
     }
 
+    private static int CopyTree(string from, string to)
+    {
+        var n = 0;
+        foreach (var f in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+        {
+            var dest = Path.Combine(to, Path.GetRelativePath(from, f));
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            File.Copy(f, dest);
+            n++;
+        }
+        return n;
+    }
+
+    private string MakeAppFolder(string name, string content)
+    {
+        var dir = Path.Combine(_dir, name);
+        Directory.CreateDirectory(Path.Combine(dir, "sub"));
+        File.WriteAllText(Path.Combine(dir, "DZAWinMac.exe"), "exe " + content);
+        File.WriteAllText(Path.Combine(dir, KnownGoodStore.AnchorFile), "dll " + content);
+        File.WriteAllText(Path.Combine(dir, "sub", "lib.dll"), "lib " + content);
+        return dir;
+    }
+
+    [Fact]
+    public void Folder_snapshot_survives_the_live_folder_being_replaced_and_is_pruned()
+    {
+        var live = MakeAppFolder("current", "v1");
+        var store = new KnownGoodStore(Path.Combine(_dir, "kg"));
+        var kg = store.PreserveFolder(live, "1.0.0", CopyTree);
+        Assert.True(kg.IsFolder);
+
+        Directory.Delete(live, recursive: true);   // what the installer does to the old version
+        var got = store.TryGet();
+        Assert.NotNull(got);
+        Assert.True(got!.IsFolder);
+        Assert.Equal("1.0.0", got.Version);
+        Assert.True(File.Exists(Path.Combine(got.FilePath, "sub", "lib.dll")));
+
+        store.PreserveFolder(MakeAppFolder("current2", "v2"), "1.1.0", CopyTree);
+        Assert.Equal("1.1.0", store.TryGet()!.Version);
+        Assert.Single(Directory.GetDirectories(Path.Combine(_dir, "kg")));   // older snapshot pruned
+    }
+
+    [Theory]
+    [InlineData("anchor")]
+    [InlineData("missing")]
+    [InlineData("truncated")]
+    public void Damaged_folder_snapshot_is_not_trusted(string damage)
+    {
+        var store = new KnownGoodStore(Path.Combine(_dir, "kg"));
+        var kg = store.PreserveFolder(MakeAppFolder("cur", "v1"), "1.0.0", CopyTree);
+        switch (damage)
+        {
+            case "anchor": File.WriteAllText(Path.Combine(kg.FilePath, KnownGoodStore.AnchorFile), "dll v1"[..^1] + "X"); break;   // same size, different content
+            case "missing": File.Delete(Path.Combine(kg.FilePath, "sub", "lib.dll")); break;
+            default: File.WriteAllText(Path.Combine(kg.FilePath, "sub", "lib.dll"), "x"); break;
+        }
+        Assert.Null(store.TryGet());
+    }
+
     [Fact]
     public void Config_snapshot_is_restored_on_rollback_and_the_newer_file_kept_aside()
     {

@@ -80,6 +80,7 @@ internal sealed partial class ShellApp : IDisposable
             IsKnownBadVersion = _health.IsKnownBad,
             LocalFeedDirectory = TestHooks.Enabled ? Environment.GetEnvironmentVariable("DZA_TEST_FEED_DIR") : null,
             OnBeforeApply = tx => UpdateLifecycle.LaunchGuard(paths, log, tx),
+            SnapshotRunningVersion = store => UpdateLifecycle.SnapshotRunningVersion(store, log),
         }, log);
         _updates.StatusChanged += _ => _host.Post(RefreshTooltip);
         _updates.AutoInstallRequested += () => _host.Post(() => _ = InstallUpdateAsync());

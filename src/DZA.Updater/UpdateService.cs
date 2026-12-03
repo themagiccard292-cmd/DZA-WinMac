@@ -306,12 +306,25 @@ public sealed class UpdateService : IDisposable
         }
 
         // 1. A verified way back must exist BEFORE anything is replaced.
+        var txStore = new UpdateTransactionStore(_options.TransactionFile);
+        var open = txStore.Load();
+        if (open is { State: UpdateTxState.Applying or UpdateTxState.RollingBack })
+        {
+            // The previous update has not proven itself yet: this version is not a verified-good fallback.
+            Publish(UpdatePhase.ReadyToInstall, "Waiting for the previous update to prove stable before installing the next one.", _pendingManifest?.Version);
+            return;
+        }
+
         var known = new KnownGoodStore(_options.KnownGoodDirectory);
         var good = known.TryGet();
         if (good is null || !string.Equals(good.Version, _options.CurrentVersion, StringComparison.OrdinalIgnoreCase))
         {
-            var current = RollbackService.FindInstalledPackage(_options.CurrentVersion);
-            good = current is null ? null : known.Preserve(current, _options.CurrentVersion);
+            good = _options.SnapshotRunningVersion?.Invoke(known);
+            if (good is null)
+            {
+                var package = RollbackService.FindInstalledPackage(_options.CurrentVersion);
+                good = package is null ? null : known.Preserve(package, _options.CurrentVersion);
+            }
         }
         if (good is null)
         {
@@ -322,7 +335,7 @@ public sealed class UpdateService : IDisposable
 
         // 2. Keep the user's settings recoverable, then record the transaction BEFORE applying.
         ConfigSnapshots.Take(_options.ConfigFile, _options.ConfigBackupDirectory, _options.CurrentVersion);
-        var store = new UpdateTransactionStore(_options.TransactionFile);
+        var store = txStore;
         var tx = store.Save(new UpdateTransaction
         {
             FromVersion = _options.CurrentVersion,

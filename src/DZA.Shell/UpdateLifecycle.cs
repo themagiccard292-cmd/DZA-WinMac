@@ -60,12 +60,56 @@ internal static class UpdateLifecycle
         health.MarkBad(tx.ToVersion);
         var saved = store.Save(tx with { State = UpdateTxState.RollingBack, RollbackAttempts = tx.RollbackAttempts + 1, Reason = reason });
 
-        var outcome = RollbackService.Execute(known, log, ["--rolled-back"]);   // exits this process when it works
+        var outcome = known.IsFolder
+            ? StartRollbackTool(paths, log, saved)   // the tool replaces the installed folder, which this process cannot do to itself
+            : RollbackService.Execute(known, log, ["--rolled-back"]);   // exits this process when it works
         if (outcome == RollbackOutcome.Requested)
         {
             return new(true, "Rolling back to the previous version...");
         }
         return SafeMode(paths, log, recovery, store, saved, "The rollback could not be started.");
+    }
+
+    private static RollbackOutcome StartRollbackTool(AppPaths paths, IDiagnosticLog log, UpdateTransaction tx)
+    {
+        try
+        {
+            var dir = Path.Combine(paths.GuardDirectory, "rollback-" + tx.Id);
+            FileLinks.StageDirectory(AppContext.BaseDirectory, dir);
+            Process.Start(new ProcessStartInfo(Path.Combine(dir, "dza-recover.exe"))
+            {
+                ArgumentList = { "--rollback-now" },
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            })?.Dispose();
+            log.Warn("update", "Rollback tool started; this version will exit now.");
+            return RollbackOutcome.Requested;
+        }
+        catch (Exception ex)
+        {
+            log.Error("update", "Could not start the rollback tool.", ex);
+            return RollbackOutcome.Failed;
+        }
+    }
+
+    /// <summary>Snapshots the running (healthy) version's folder as the rollback target. Null if this is not an installed build.</summary>
+    public static KnownGoodStore.KnownGood? SnapshotRunningVersion(KnownGoodStore store, IDiagnosticLog log)
+    {
+        try
+        {
+            if (RollbackService.UpdateExePath() is null)
+            {
+                return null;   // portable / development build: nothing to roll back to
+            }
+            var good = store.PreserveFolder(AppContext.BaseDirectory.TrimEnd('\\', '/'), BuildInfo.Version, FileLinks.StageDirectory);
+            log.Info("update", $"Rollback snapshot of {BuildInfo.Version} saved.");
+            return good;
+        }
+        catch (Exception ex)
+        {
+            log.Warn("update", "Could not make a rollback snapshot.", ex);
+            return null;
+        }
     }
 
     private static StartupOutcome SafeMode(AppPaths paths, IDiagnosticLog log, Func<RecoveryCoordinator> recovery,
@@ -95,11 +139,7 @@ internal static class UpdateLifecycle
             {
                 return;
             }
-            var package = RollbackService.FindInstalledPackage(BuildInfo.Version);
-            if (package is not null)
-            {
-                new KnownGoodStore(paths.KnownGoodDirectory).Preserve(package, BuildInfo.Version);   // this version is now the safety net
-            }
+            SnapshotRunningVersion(new KnownGoodStore(paths.KnownGoodDirectory), log);   // this version is now the safety net
             store.Save(tx with { State = UpdateTxState.Committed });
             log.Info("update", $"Update to {BuildInfo.Version} committed.");
             CleanupGuard(paths);

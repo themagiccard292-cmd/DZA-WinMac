@@ -1,3 +1,4 @@
+using DZA.Core.Update;
 using DZA.Core.Configuration;
 
 namespace DZA.Updater;
@@ -34,6 +35,12 @@ public sealed record UpdateServiceOptions
     /// <summary>Versions that were rolled back before; they are not offered again automatically.</summary>
     /// <summary>TEST ONLY: read manifests and packages from this folder instead of GitHub (signatures are still verified).</summary>
     public string? LocalFeedDirectory { get; init; }
+
+    /// <summary>
+    /// Makes a verified rollback snapshot of the RUNNING version (the shell supplies this because it needs Windows file
+    /// links). Returns null when it cannot be done; the update is then not installed automatically.
+    /// </summary>
+    public Func<KnownGoodStore, KnownGoodStore.KnownGood?>? SnapshotRunningVersion { get; init; }
 
     public Func<string, bool> IsKnownBadVersion { get; init; } = static _ => false;
 

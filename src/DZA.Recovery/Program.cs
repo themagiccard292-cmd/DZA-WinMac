@@ -16,6 +16,9 @@ namespace DZA.Recovery;
 ///
 ///   dza-recover                       restore anything the app changed, now (safe to run any time)
 ///   dza-recover --status              show what is pending, change nothing
+///   dza-recover --guard-update        independent update guard (started by the OLD version before it applies an update)
+///   dza-recover --rollback-now        restore the preserved previous version immediately (used by a new version that
+///                                     detected it cannot run properly)
 ///   dza-recover --watch PID [--emergency "Ctrl+Alt+Shift+R"]
 ///                                     watchdog started by the app: restores if the app dies abnormally and
 ///                                     owns the emergency-restore hotkey while macOS mode is active
@@ -35,6 +38,11 @@ internal static class Program
             if (args.Contains("--status"))
             {
                 return Status(journal);
+            }
+            if (args.Contains("--rollback-now"))
+            {
+                var tx0 = new UpdateTransactionStore(paths.UpdateTransactionFile).Load();
+                return tx0 is null ? 0 : RollBack(new UpdateTransactionStore(paths.UpdateTransactionFile), tx0, paths, journal, coordinator, log, forced: true);
             }
             var guardIndex = Array.IndexOf(args, "--guard-update");
             if (guardIndex >= 0)
@@ -162,18 +170,55 @@ internal static class Program
     }
 
     private static int RollBack(UpdateTransactionStore store, UpdateTransaction tx, AppPaths paths,
+        ChangeJournal journal, RecoveryCoordinator coordinator, IDiagnosticLog log, bool forced = false)
+    {
+        // Two actors may notice the same failed update (the new version itself and this guard): only one rolls back.
+        using var gate = new Mutex(false, @"Local\DZAWinMac.Rollback");
+        bool owned;
+        try
+        {
+            owned = gate.WaitOne(TimeSpan.FromSeconds(forced ? 60 : 1));
+        }
+        catch (AbandonedMutexException)
+        {
+            owned = true;
+        }
+        if (!owned)
+        {
+            log.Info("guard", "Another rollback is already running; nothing to do.");
+            return 0;
+        }
+        try
+        {
+            var fresh = store.Load() ?? tx;
+            if (!forced && fresh.State != UpdateTxState.Applying)
+            {
+                log.Info("guard", $"Update state is now {fresh.State}; no rollback needed from the guard.");
+                return 0;
+            }
+            return RollBackLocked(store, fresh, paths, journal, coordinator, log);
+        }
+        finally
+        {
+            gate.ReleaseMutex();
+        }
+    }
+
+    private static int RollBackLocked(UpdateTransactionStore store, UpdateTransaction tx, AppPaths paths,
         ChangeJournal journal, RecoveryCoordinator coordinator, IDiagnosticLog log)
     {
         log.Warn("guard", $"Version {tx.ToVersion} did not become healthy; rolling back to {tx.FromVersion}.");
+        var installRoot = string.IsNullOrEmpty(tx.UpdateExePath) ? null : Path.GetDirectoryName(tx.UpdateExePath);
         foreach (var p in Process.GetProcessesByName("DZAWinMac"))
         {
-            // Only our own, possibly hung, processes from the install folder.
+            // Only our own, possibly hung, processes from the install folder (never this tool's own process).
             try
             {
-                var installRoot = Path.GetDirectoryName(tx.UpdateExePath);
-                if (installRoot is not null && p.MainModule?.FileName.StartsWith(installRoot, StringComparison.OrdinalIgnoreCase) == true)
+                if (installRoot is not null && p.Id != Environment.ProcessId &&
+                    p.MainModule?.FileName.StartsWith(installRoot, StringComparison.OrdinalIgnoreCase) == true)
                 {
                     p.Kill();
+                    p.WaitForExit(5000);
                 }
             }
             catch (Exception)
@@ -193,21 +238,40 @@ internal static class Program
         // 2. Settings the old version understands.
         ConfigSnapshots.RestoreForRollback(paths.ConfigFile, paths.ConfigBackupDirectory, tx.FromVersion, tx.ToVersion);
 
-        // 3. Reinstall the verified known-good package.
+        // 3. Bring back the verified known-good version.
         var known = new KnownGoodStore(paths.KnownGoodDirectory).TryGet();
-        var updateExe = tx.UpdateExePath;
-        if (known is null || !File.Exists(updateExe))
+        if (known is null || installRoot is null)
         {
-            log.Error("guard", "No verified known-good package (or no installer) available; leaving Windows restored.");
+            log.Error("guard", "No verified known-good version (or no install folder) available; leaving Windows restored.");
             store.Save(tx with { State = UpdateTxState.RollbackFailed, Reason = "Guard could not find a verified previous version." });
             return 2;
         }
+        store.Save(tx with { State = UpdateTxState.RollingBack, RollbackAttempts = tx.RollbackAttempts + 1, Reason = "Rolled back by the update guard." });
 
-        var packages = Path.Combine(Path.GetDirectoryName(updateExe)!, "packages");
+        if (known.IsFolder)
+        {
+            var swap = FolderRollback.SwapIn(installRoot, known.FilePath, tx.Id);
+            if (!swap.Success)
+            {
+                log.Error("guard", $"Could not restore the previous version: {swap.Message}");
+                store.Save(tx with { State = UpdateTxState.RollbackFailed, Reason = swap.Message });
+                return 2;
+            }
+            var started = FolderRollback.StartRestored(installRoot, "--rolled-back");
+            log.Info("guard", $"Previous version {known.Version} restored; restart {(started ? "requested" : "FAILED (it will start next time the user opens it)")}.");
+            return 0;
+        }
+
+        var updateExe = tx.UpdateExePath;
+        if (!File.Exists(updateExe))
+        {
+            store.Save(tx with { State = UpdateTxState.RollbackFailed, Reason = "The installer is missing." });
+            return 2;
+        }
+        var packages = Path.Combine(installRoot, "packages");
         Directory.CreateDirectory(packages);
         var staged = Path.Combine(packages, Path.GetFileName(known.FilePath));
         File.Copy(known.FilePath, staged, overwrite: true);
-        store.Save(tx with { State = UpdateTxState.RollingBack, RollbackAttempts = tx.RollbackAttempts + 1, Reason = "Rolled back by the update guard." });
 
         try
         {

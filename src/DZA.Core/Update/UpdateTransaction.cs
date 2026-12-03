@@ -1,3 +1,4 @@
+using System.Text;
 using System.Security.Cryptography;
 using System.Text.Json;
 using DZA.Core.IO;
@@ -163,12 +164,19 @@ public static class RollbackPolicy
 /// <summary>Preserves the last verified-working package so a broken update can be undone, even offline.</summary>
 public sealed class KnownGoodStore(string directory)
 {
-    private sealed record Record(string Version, string FileName, string Sha256, DateTimeOffset PreservedUtc);
+    /// <summary>The main assembly whose content hash anchors a folder snapshot.</summary>
+    public const string AnchorFile = "DZAWinMac.dll";
+
+    private sealed record Record(string Version, string FileName, string Sha256, DateTimeOffset PreservedUtc, string Kind = "package");
 
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
     private string IndexPath => Path.Combine(directory, "known-good.json");
 
-    public sealed record KnownGood(string Version, string FilePath, string Sha256);
+    /// <summary>
+    /// A way back to a verified-good version. <see cref="IsFolder"/> = a snapshot of the installed app folder (hard-linked,
+    /// so it costs no extra disk space and survives the installer replacing the live folder); otherwise a Velopack package.
+    /// </summary>
+    public sealed record KnownGood(string Version, string FilePath, string Sha256, bool IsFolder = false);
 
     public KnownGood Preserve(string packagePath, string version)
     {
@@ -182,19 +190,31 @@ public sealed class KnownGoodStore(string directory)
         }
         var hash = HashFile(dest);
         AtomicFile.WriteAllText(IndexPath, JsonSerializer.Serialize(new Record(version, name, hash, DateTimeOffset.UtcNow), Options));
-
-        // Keep only the newest known-good package.
-        foreach (var other in Directory.GetFiles(directory, "*.nupkg"))
-        {
-            if (!string.Equals(Path.GetFileName(other), name, StringComparison.OrdinalIgnoreCase))
-            {
-                File.Delete(other);
-            }
-        }
+        PruneExcept(name);
         return new KnownGood(version, dest, hash);
     }
 
-    /// <summary>Returns the preserved package only if it still exists and still matches its recorded hash.</summary>
+    /// <summary>
+    /// Snapshots the installed app folder of a version that has proven itself healthy. <paramref name="stage"/> links or copies
+    /// <c>source -> target</c> (hard links on Windows). Only the newest snapshot is kept.
+    /// </summary>
+    public KnownGood PreserveFolder(string sourceDirectory, string version, Func<string, string, int> stage)
+    {
+        Directory.CreateDirectory(directory);
+        var name = "app-" + SanitizeVersion(version);
+        var dest = Path.Combine(directory, name);
+        if (Directory.Exists(dest))
+        {
+            Directory.Delete(dest, recursive: true);
+        }
+        stage(sourceDirectory, dest);
+        var digest = FolderDigest(dest);
+        AtomicFile.WriteAllText(IndexPath, JsonSerializer.Serialize(new Record(version, name, digest, DateTimeOffset.UtcNow, "folder"), Options));
+        PruneExcept(name);
+        return new KnownGood(version, dest, digest, IsFolder: true);
+    }
+
+    /// <summary>Returns the preserved version only if it still exists and still matches what was recorded.</summary>
     public KnownGood? TryGet()
     {
         try
@@ -208,9 +228,15 @@ public sealed class KnownGoodStore(string directory)
             {
                 return null;
             }
-            var file = Path.Combine(directory, rec.FileName);
-            return File.Exists(file) && string.Equals(HashFile(file), rec.Sha256, StringComparison.OrdinalIgnoreCase)
-                ? new KnownGood(rec.Version, file, rec.Sha256)
+            var path = Path.Combine(directory, rec.FileName);
+            if (string.Equals(rec.Kind, "folder", StringComparison.Ordinal))
+            {
+                return Directory.Exists(path) && string.Equals(FolderDigest(path), rec.Sha256, StringComparison.OrdinalIgnoreCase)
+                    ? new KnownGood(rec.Version, path, rec.Sha256, IsFolder: true)
+                    : null;
+            }
+            return File.Exists(path) && string.Equals(HashFile(path), rec.Sha256, StringComparison.OrdinalIgnoreCase)
+                ? new KnownGood(rec.Version, path, rec.Sha256)
                 : null;
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
@@ -218,6 +244,56 @@ public sealed class KnownGoodStore(string directory)
             return null;
         }
     }
+
+    /// <summary>
+    /// Digest of a folder snapshot: every file's relative path and size (detects missing or truncated files) plus the full
+    /// content hash of the main assembly. Cheap enough to check at every start-up.
+    /// </summary>
+    public static string FolderDigest(string folder)
+    {
+        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
+                     .Select(f => (Rel: Path.GetRelativePath(folder, f).Replace('\\', '/'), Full: f))
+                     .OrderBy(f => f.Rel, StringComparer.Ordinal))
+        {
+            sha.AppendData(Encoding.UTF8.GetBytes($"{file.Rel}|{new FileInfo(file.Full).Length}\n"));
+        }
+        var anchor = Path.Combine(folder, AnchorFile);
+        if (File.Exists(anchor))
+        {
+            sha.AppendData(SHA256.HashData(File.ReadAllBytes(anchor)));
+        }
+        return Convert.ToHexString(sha.GetHashAndReset());
+    }
+
+    private void PruneExcept(string keepName)
+    {
+        foreach (var other in Directory.GetFileSystemEntries(directory))
+        {
+            var n = Path.GetFileName(other);
+            if (string.Equals(n, keepName, StringComparison.OrdinalIgnoreCase) || n == "known-good.json")
+            {
+                continue;
+            }
+            try
+            {
+                if (Directory.Exists(other))
+                {
+                    Directory.Delete(other, recursive: true);
+                }
+                else if (n.EndsWith(".nupkg", StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Delete(other);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // best effort; the index decides which copy counts
+            }
+        }
+    }
+
+    private static string SanitizeVersion(string v) => new(v.Select(c => char.IsLetterOrDigit(c) || c is '.' or '-' ? c : '_').ToArray());
 
     private static string HashFile(string file)
     {
