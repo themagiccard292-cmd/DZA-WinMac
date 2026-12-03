@@ -259,8 +259,12 @@ internal static class Program
                 store.Save(tx with { State = UpdateTxState.RollbackFailed, Reason = swap.Message });
                 return 2;
             }
+            var cur = Path.Combine(installRoot, "current");
+            log.Info("guard", $"After swap: current has {Directory.GetFiles(cur, "*", SearchOption.AllDirectories).Length} files, fault-marker={File.Exists(Path.Combine(cur, "fault-crash-on-start.txt"))}, " +
+                              $"digest-matches-snapshot={string.Equals(KnownGoodStore.FolderDigest(cur), known.Sha256, StringComparison.OrdinalIgnoreCase)}, attributes={new DirectoryInfo(cur).Attributes}.");
             var started = FolderRollback.StartRestored(installRoot, "--rolled-back");
             log.Info("guard", $"Previous version {known.Version} restored; it {started}.");
+            log.Info("guard", $"After start: fault-marker={File.Exists(Path.Combine(cur, "fault-crash-on-start.txt"))}, running DZAWinMac processes={Process.GetProcessesByName("DZAWinMac").Length}, Update.exe processes={Process.GetProcessesByName("Update").Length}.");
             return 0;
         }
 
