@@ -36,6 +36,11 @@ public sealed class BarContent : IGlassContent
     /// <summary>An item was clicked: id, left and right edge in window pixels.</summary>
     public event Action<int, float, float>? Clicked;
 
+    /// <summary>The id of the item under the pointer changed (-1 = none).</summary>
+    public event Action<int>? HoverIdChanged;
+
+    private int _lastHoverId = -1;
+
     public OverlayTexture? Overlay => _overlay;
 
     public void SetHits(IReadOnlyList<BarHit> hits) => _hits = [.. hits];
@@ -65,12 +70,26 @@ public sealed class BarContent : IGlassContent
         _pointerY = y;
         _inside = true;
         _hoverIndex = HitAt(x, y);
+        ReportHover();
+    }
+
+    private void ReportHover()
+    {
+        var hits = _hits;
+        var i = _hoverIndex;
+        var id = i >= 0 && i < hits.Length ? hits[i].Id : -1;
+        if (id != _lastHoverId)
+        {
+            _lastHoverId = id;
+            HoverIdChanged?.Invoke(id);
+        }
     }
 
     public void PointerLeft()
     {
         _inside = false;
         _hoverIndex = -1;
+        ReportHover();
     }
 
     public void PointerDown(float x, float y, PointerButton button)
@@ -111,7 +130,7 @@ public sealed class BarContent : IGlassContent
         // The panel extends above and beyond the window so only the bottom edge has a rim; the shadow falls onto the desktop.
         c.Panel = new Vector4(-12, -40 * s, _width + 24, 40 * s + _barHeight);
         c.CornerRadius = 0;
-        c.Bezel = 7 * s;
+        c.Bezel = 9 * s;
         c.Dispersion = 0.05f;
         c.ShadowSize = 7 * s;
         c.Cursor = new Vector2(_pointerX, _pointerY);

@@ -16,7 +16,58 @@ public static unsafe class IconExtractor
     /// Returns <paramref name="size"/> x <paramref name="size"/> premultiplied BGRA pixels, or null if the shell has no icon
     /// for this path. Safe to call from any thread.
     /// </summary>
-    public static byte[]? Extract(string path, int size)
+    public static byte[]? Extract(string path, int size) => Extract(path, size, SIIGBF.SIIGBF_ICONONLY | SIIGBF.SIIGBF_BIGGERSIZEOK);
+
+    /// <summary>
+    /// Always returns a picture: tries each path (then the Start Menu shortcut with the same name, which also covers Store apps),
+    /// and as a last resort draws a macOS-style tile with the app's initial.
+    /// </summary>
+    public static byte[] ExtractBest(string name, IEnumerable<string?> paths, int size)
+    {
+        foreach (var path in paths)
+        {
+            if (string.IsNullOrWhiteSpace(path) || path.StartsWith("ms-", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            var pixels = Extract(path, size) ?? Extract(path, size, SIIGBF.SIIGBF_BIGGERSIZEOK);
+            if (pixels is not null)
+            {
+                return pixels;
+            }
+        }
+        var shortcut = StartMenuShortcut(name);
+        if (shortcut is not null)
+        {
+            var pixels = Extract(shortcut, size) ?? Extract(shortcut, size, SIIGBF.SIIGBF_BIGGERSIZEOK);
+            if (pixels is not null)
+            {
+                return pixels;
+            }
+        }
+        return Rendering.FallbackIcon.Render(name, size);
+    }
+
+    private static readonly Lazy<Dictionary<string, string>> Shortcuts = new(() =>
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var c in AppIndex.Applications())
+            {
+                map.TryAdd(c.Name, c.Target);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // No Start Menu to read; the fallback tile is used instead.
+        }
+        return map;
+    });
+
+    private static string? StartMenuShortcut(string name) => Shortcuts.Value.TryGetValue(name, out var path) ? path : null;
+
+    private static byte[]? Extract(string path, int size, SIIGBF flags)
     {
         IShellItemImageFactory* factory = null;
         HBITMAP bitmap = default;
@@ -31,7 +82,7 @@ public static unsafe class IconExtractor
                     return null;
                 }
             }
-            factory->GetImage(new SIZE { cx = size, cy = size }, SIIGBF.SIIGBF_ICONONLY | SIIGBF.SIIGBF_BIGGERSIZEOK, &bitmap);   // throws on failure
+            factory->GetImage(new SIZE { cx = size, cy = size }, flags, &bitmap);   // throws on failure
             if (bitmap.IsNull)
             {
                 return null;

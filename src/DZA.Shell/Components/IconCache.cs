@@ -23,7 +23,7 @@ public sealed class IconCache
         }
         Task.Run(() =>
         {
-            _icons[path] = IconExtractor.Extract(path, 128);
+            _icons[path] = IconExtractor.ExtractBest(Path.GetFileNameWithoutExtension(path), [path], 128);
             _loading.TryRemove(path, out _);
             loaded();
         });

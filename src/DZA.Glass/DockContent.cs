@@ -279,7 +279,7 @@ public sealed class DockContent : IGlassContent
         c.Panel = new Vector4((float)panelX, (float)panelY, (float)panelWidth, (float)panelHeight);
         c.CornerRadius = (float)(panelHeight * CornerFactor);
         c.Dispersion = 0.05f;
-        c.Bezel = (float)(panelHeight * 0.30);
+        c.Bezel = (float)(panelHeight * 0.42);
         c.ShadowSize = 24 * _scale;
         c.Cursor = new Vector2(_pointerX, _pointerY);
         c.CursorInfluence = (float)Math.Clamp(_influence.Value, 0, 1);

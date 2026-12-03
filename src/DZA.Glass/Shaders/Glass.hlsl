@@ -139,7 +139,7 @@ float4 glassPanel(float2 p)
 
     float depthIn = -d;                                   // pixels inside the edge
     float x = saturate(depthIn / max(bezel, 1.0));        // 0 at the rim .. 1 at the inner bezel edge
-    float lens = pow(1.0 - x, 2.2);                       // lens profile: strongest at the rim
+    float lens = pow(1.0 - x, 1.5);                       // lens profile: strongest at the rim, wide enough to read as a curved surface
 
     float3 col;
     float glassAlpha = 1.0;
@@ -153,7 +153,7 @@ float4 glassPanel(float2 p)
     else
     {
         float2 screen = windowOrigin + p;
-        float disp = refraction * bezel * 0.95 * lens;
+        float disp = refraction * bezel * 1.45 * lens;
         float lod = blurLod * lerp(0.30, 1.0, x);
         float2 off = n * disp;
         if (complexity < 0.5)
@@ -179,6 +179,9 @@ float4 glassPanel(float2 p)
         float tintAmt = (dark > 0.5 ? 0.22 : 0.09) * (1.5 - transparency * 0.5);
         tintAmt += (dark > 0.5 ? 0.0 : 0.06) * saturate(0.4 - luma);
         col = lerp(col, tint, saturate(tintAmt));
+        // Liquid glass keeps (and slightly enriches) the colour of what is behind it.
+        float keep = dot(col, float3(0.299, 0.587, 0.114));
+        col = saturate(lerp(float3(keep, keep, keep), col, 1.30));
     }
 
     // Vertical sheen across the pane.
@@ -189,12 +192,15 @@ float4 glassPanel(float2 p)
     float2 toCursor = cursor - panelCentre;
     float2 steer = length(toCursor) > 1.0 ? normalize(toCursor) : float2(0.0, 0.0);
     float2 L = normalize(float2(-0.55, -0.83) + steer * 0.95 * cursorInfluence);
-    float rimMask = exp(-depthIn / max(bezel * 0.18, 1.0));
-    float key = pow(saturate(dot(n, L)), 5.0) * rimMask;
+    float rimMask = exp(-depthIn / max(bezel * 0.12, 1.0));
+    float key = pow(saturate(dot(n, L)), 4.0) * rimMask;
     float bounce = pow(saturate(dot(n, -L)), 5.0) * rimMask * 0.55;
     float fresnel = pow(1.0 - x, 3.0) * 0.035;
     float edgeLine = smoothstep(1.2, 0.0, depthIn) * (dark > 0.5 ? 0.14 : 0.26);
-    col += key * 0.30 + bounce * 0.5 + fresnel + edgeLine;
+    // Volume: the side facing away from the light is a touch darker just inside the rim, the lit side catches a crisp specular.
+    float inner = pow(1.0 - x, 2.0) * saturate(dot(n, -L));
+    col *= 1.0 - 0.10 * inner;
+    col += key * 0.55 + bounce * 0.40 + fresnel + edgeLine;
 
     // Cursor-following soft highlight inside the glass.
     float2 dc = p - cursor;

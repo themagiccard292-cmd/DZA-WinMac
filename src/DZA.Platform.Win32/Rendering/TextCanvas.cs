@@ -18,6 +18,70 @@ public sealed unsafe class TextCanvas : IDisposable
     private readonly Dictionary<(string Face, int Px, int Weight), HFONT> _fonts = [];
     private bool _disposed;
 
+    // Small text is rendered at Oversample x size on a second surface and averaged down: smoother, unhinted shapes with
+    // even spacing, like the grayscale text macOS draws.
+    private const int Oversample = 3;
+    private const int MaxOversampledPx = 26;
+    private static readonly byte[] CoverageGamma = BuildGamma();
+    private HDC _hiDc;
+    private HBITMAP _hiDib;
+    private HGDIOBJ _hiPrevious;
+    private byte* _hiBits;
+    private int _hiW, _hiH;
+
+    private static byte[] BuildGamma()
+    {
+        var lut = new byte[256];
+        for (var i = 0; i < 256; i++)
+        {
+            lut[i] = (byte)Math.Round(Math.Pow(i / 255.0, 0.82) * 255.0);
+        }
+        return lut;
+    }
+
+    private void EnsureHi(int w, int h)
+    {
+        if (!_hiDc.IsNull && _hiW >= w && _hiH >= h)
+        {
+            return;
+        }
+        ReleaseHi();
+        _hiW = Math.Max(w, _hiW);
+        _hiH = Math.Max(h, _hiH);
+        _hiDc = PInvoke.CreateCompatibleDC(HDC.Null);
+        var info = new BITMAPINFO();
+        info.bmiHeader.biSize = (uint)sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth = _hiW;
+        info.bmiHeader.biHeight = -_hiH;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = 0;
+        void* bits = null;
+        _hiDib = PInvoke.CreateDIBSection(_hiDc, &info, DIB_USAGE.DIB_RGB_COLORS, &bits, HANDLE.Null, 0);
+        if (_hiDib.IsNull || bits is null)
+        {
+            ReleaseHi();
+            throw new InvalidOperationException("Could not create the text surface.");
+        }
+        _hiBits = (byte*)bits;
+        _hiPrevious = PInvoke.SelectObject(_hiDc, _hiDib);
+        _ = PInvoke.SetBkMode(_hiDc, BACKGROUND_MODE.TRANSPARENT);
+        _ = PInvoke.SetTextColor(_hiDc, new COLORREF(0x00FFFFFF));
+    }
+
+    private void ReleaseHi()
+    {
+        if (!_hiDc.IsNull)
+        {
+            _ = PInvoke.SelectObject(_hiDc, _hiPrevious);
+            _ = PInvoke.DeleteObject(_hiDib);
+            _ = PInvoke.DeleteDC(_hiDc);
+        }
+        _hiDc = default;
+        _hiDib = default;
+        _hiBits = null;
+    }
+
     public TextCanvas(int width, int height)
     {
         Width = Math.Max(1, width);
@@ -76,7 +140,8 @@ public sealed unsafe class TextCanvas : IDisposable
         {
             return (0, px);
         }
-        var previous = PInvoke.SelectObject(_dc, Font(face, px, weight));
+        var over = px <= MaxOversampledPx ? Oversample : 1;
+        var previous = PInvoke.SelectObject(_dc, Font(face, px * over, weight));
         try
         {
             SIZE size = default;
@@ -84,7 +149,7 @@ public sealed unsafe class TextCanvas : IDisposable
             {
                 _ = PInvoke.GetTextExtentPoint32W(_dc, new PCWSTR(t), text.Length, &size);
             }
-            return (size.cx, size.cy);
+            return over == 1 ? (size.cx, size.cy) : ((size.cx + over - 1) / over, (size.cy + over - 1) / over);
         }
         finally
         {
@@ -97,6 +162,11 @@ public sealed unsafe class TextCanvas : IDisposable
     {
         if (text.Length == 0)
         {
+            return;
+        }
+        if (px <= MaxOversampledPx)
+        {
+            DrawOversampled(text, face, px, weight, x, y, rgb, opacity);
             return;
         }
         var (w, h) = Measure(text, face, px, weight);
@@ -134,6 +204,60 @@ public sealed unsafe class TextCanvas : IDisposable
                 {
                     Blend(xx, yy, rgb, coverage / 255f * opacity);
                 }
+            }
+        }
+    }
+
+
+    private void DrawOversampled(string text, string face, int px, int weight, int x, int y, uint rgb, float opacity)
+    {
+        var (mw, mh) = Measure(text, face, px, weight);
+        var dw = mw + 4;
+        var dh = mh + 2;
+        EnsureHi(dw * Oversample, dh * Oversample);
+        for (var yy = 0; yy < dh * Oversample; yy++)
+        {
+            new Span<byte>(_hiBits + (yy * _hiW * 4), dw * Oversample * 4).Clear();
+        }
+        var previous = PInvoke.SelectObject(_hiDc, Font(face, px * Oversample, weight));
+        fixed (char* t = text)
+        {
+            _ = PInvoke.TextOut(_hiDc, Oversample, 0, new PCWSTR(t), text.Length);
+        }
+        _ = PInvoke.SelectObject(_hiDc, previous);
+        PInvoke.GdiFlush();
+
+        const float Norm = 1f / (Oversample * Oversample * 255f);
+        for (var j = 0; j < dh; j++)
+        {
+            var py = y + j;
+            if (py < 0 || py >= Height)
+            {
+                continue;
+            }
+            for (var i = 0; i < dw; i++)
+            {
+                var pxx = x + i - 1;
+                if (pxx < 0 || pxx >= Width)
+                {
+                    continue;
+                }
+                var sum = 0;
+                for (var sy = 0; sy < Oversample; sy++)
+                {
+                    var row = _hiBits + ((((j * Oversample) + sy) * _hiW) + (i * Oversample)) * 4;
+                    for (var sx = 0; sx < Oversample; sx++)
+                    {
+                        var q = row + (sx * 4);
+                        sum += Math.Max(q[0], Math.Max(q[1], q[2]));
+                    }
+                }
+                if (sum == 0)
+                {
+                    continue;
+                }
+                var coverage = CoverageGamma[Math.Min(255, (int)(sum * Norm * 255f))] / 255f;
+                Blend(pxx, py, rgb, coverage * opacity);
             }
         }
     }
@@ -233,6 +357,7 @@ public sealed unsafe class TextCanvas : IDisposable
             return;
         }
         _disposed = true;
+        ReleaseHi();
         _ = PInvoke.SelectObject(_dc, _previousBitmap);
         foreach (var font in _fonts.Values)
         {

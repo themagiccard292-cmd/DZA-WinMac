@@ -16,7 +16,7 @@ namespace DZA.Shell.Components;
 /// </summary>
 public sealed class MenuBarController : IDisposable
 {
-    private const int IdLogo = 0, IdApp = 1, IdWindow = 2, IdHelp = 3, IdBattery = 10, IdSearch = 11, IdControl = 12, IdClock = 13;
+    private const int IdLogo = 0, IdApp = 1, IdWindow = 2, IdHelp = 3, IdBattery = 10, IdSearch = 11, IdControl = 12, IdClock = 13, IdClose = 20, IdMinimize = 21, IdZoom = 22;
     private const string Face = "Segoe UI";
 
     private readonly HostWindow _host;
@@ -35,6 +35,7 @@ public sealed class MenuBarController : IDisposable
     private string _clock = string.Empty;
     private BatteryInfo? _battery;
     private int _refreshing;
+    private int _trafficHover = -1;
     private volatile bool _disposed;
 
     public MenuBarController(HostWindow host, BarContent content, OverlayTexture overlay, Func<bool> isDark, float scale,
@@ -50,6 +51,15 @@ public sealed class MenuBarController : IDisposable
         _log = log;
         _canvas = new TextCanvas(overlay.Width, overlay.Height);
         _content.Clicked += (id, left, right) => OnClicked(id, left, right);
+        _content.HoverIdChanged += id =>
+        {
+            var h = id is >= IdClose and <= IdZoom ? id : -1;
+            if (h != _trafficHover)
+            {
+                _trafficHover = h;
+                Draw();
+            }
+        };
         _timer = new Timer(_ => RequestRefresh(), null, TimeSpan.Zero, TimeSpan.FromSeconds(3));
     }
 
@@ -144,6 +154,28 @@ public sealed class MenuBarController : IDisposable
 
         // ---- left group
         var x = (int)Math.Round(8 * s);
+        if (_appId.Length > 0 && _appId != _selfId && _appName != "Desktop")
+        {
+            // Close / minimise / zoom for the front window (macOS shows these in the menu bar for full-screen windows).
+            var d = 12 * s;
+            var gapT = 8 * s;
+            var cy = _barHeight / 2f;
+            (int Id, uint Color, string Glyph)[] lights = [(IdClose, 0xFF5F57, "×"), (IdMinimize, 0xFEBC2E, "–"), (IdZoom, 0x28C840, "+")];
+            var cx = x + (6 * s) + (d / 2);
+            foreach (var (id, color, glyph) in lights)
+            {
+                UiShapes.Circle(c, cx, cy, (d / 2) + (0.6f * s), 0x000000, dark ? 0.35f : 0.22f);   // thin rim
+                UiShapes.Circle(c, cx, cy, d / 2, color);
+                UiShapes.Circle(c, cx, cy - (d * 0.14f), d * 0.30f, 0xFFFFFF, 0.22f);                  // soft top light
+                if (_trafficHover >= IdClose)
+                {
+                    UiShapes.CenteredText(c, glyph, Face, (int)Math.Round(11 * s), 700, cx, cy - (0.5f * s), 0x3A1A00, 0.8f);
+                }
+                hit.Add(new BarHit(id, cx - (d / 2) - (gapT / 2), d + gapT));
+                cx += d + gapT;
+            }
+            x = (int)(cx - (d / 2) + (2 * s));
+        }
         void LeftText(int id, string text, int weight)
         {
             var (w, h) = c.Measure(text, Face, px, weight);
@@ -268,6 +300,15 @@ public sealed class MenuBarController : IDisposable
                         [
                             new TrayMenuItem(b is null ? "No battery" : $"Battery: {b.Percent}% - {(b.Charging ? "charging" : b.PluggedIn ? "plugged in" : "on battery")}", null, false),
                         ], x, y);
+                        break;
+                    case IdClose:
+                        WindowEnumerator.CloseFrontWindow(app);
+                        break;
+                    case IdMinimize:
+                        WindowEnumerator.Minimize(app);
+                        break;
+                    case IdZoom:
+                        WindowEnumerator.Zoom(app);
                         break;
                     case IdSearch:
                         SearchRequested?.Invoke();

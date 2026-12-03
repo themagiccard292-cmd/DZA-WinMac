@@ -159,13 +159,12 @@ public sealed class DockController : IDisposable
 
     private void LoadIcon(DockApp app, int slot)
     {
-        var path = app.IconPath ?? app.Target;
         Task.Run(() =>
         {
             byte[]? pixels = null;
             try
             {
-                pixels = IconExtractor.Extract(path, IconAtlas.SlotSize);
+                pixels = IconExtractor.ExtractBest(app.Name, [app.IconPath, app.Target], IconAtlas.SlotSize);
             }
             catch (Exception ex)
             {

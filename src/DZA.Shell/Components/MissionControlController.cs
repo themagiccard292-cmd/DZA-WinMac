@@ -290,9 +290,11 @@ public sealed class MissionControlController : IDisposable
             UiShapes.CenteredText(c, Fit(c, card.AppName, namePx, 600, card.W - (24 * s)), Face, namePx, 600, X(card.X + (card.W / 2)), Y(card.Y + (card.H * 0.17f) + size + (16 * s)), fg);
             UiShapes.CenteredText(c, Fit(c, card.Window.Title, titlePx, 400, card.W - (24 * s)), Face, titlePx, 400, X(card.X + (card.W / 2)), Y(card.Y + (card.H * 0.17f) + size + (36 * s)), fg, 0.6f);
 
-            // Close button.
-            UiShapes.Circle(c, X(card.X + (16 * s)), Y(card.Y + (16 * s)), 9 * s, veil, dark ? 0.26f : 0.16f);
-            UiShapes.CenteredText(c, "×", Face, (int)Math.Round(15 * s), 400, X(card.X + (16 * s)), Y(card.Y + (16 * s)) - (1 * s), fg, 0.9f);
+            // Close button: a red traffic-light dot.
+            UiShapes.Circle(c, X(card.X + (16 * s)), Y(card.Y + (16 * s)), 7.6f * s, 0x000000, 0.22f);
+            UiShapes.Circle(c, X(card.X + (16 * s)), Y(card.Y + (16 * s)), 7 * s, 0xFF5F57);
+            UiShapes.Circle(c, X(card.X + (16 * s)), Y(card.Y + (16 * s)) - (1.8f * s), 4.2f * s, 0xFFFFFF, 0.22f);
+            UiShapes.CenteredText(c, "×", Face, (int)Math.Round(11 * s), 700, X(card.X + (16 * s)), Y(card.Y + (16 * s)) - (0.5f * s), 0x3A1A00, 0.75f);
         }
         _overlay.Set(c.Pixels);
     }
