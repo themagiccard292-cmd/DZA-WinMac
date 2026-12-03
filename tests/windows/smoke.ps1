@@ -84,6 +84,12 @@ if (-not $finished) { Result 'smoke-run' 'FAIL' 'smoke run did not finish in tim
     foreach ($s in $rep.steps) { Result ("app:" + $s.Name) ($(if ($s.Passed) { 'PASS' } else { 'FAIL' })) $s.Detail }
 }
 Start-Sleep -Seconds 1
+function DumpAppLog {
+    $applog = Join-Path $env:LOCALAPPDATA 'DZAWinMacData\logs\app.log'
+    if (Test-Path $applog) { Write-Host '::group::app.log tail'; Get-Content $applog -Tail 120; Write-Host '::endgroup::' }
+    Get-ChildItem (Join-Path $smoke '*') -ErrorAction SilentlyContinue | ForEach-Object { Write-Host (" smoke dir: {0}" -f $_.Name) }
+}
+if (-not $finished) { DumpAppLog }
 if (-not $p.HasExited) { Result 'smoke-exit' 'FAIL' 'app did not exit after the smoke run'; $p | Stop-Process -Force }
 elseif ($p.ExitCode -ne 0) {
     Result 'smoke-exit' 'FAIL' ("exit code {0} (0x{1:X8}) - the app crashed or failed" -f $p.ExitCode, $p.ExitCode)
