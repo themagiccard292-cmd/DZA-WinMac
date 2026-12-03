@@ -166,3 +166,10 @@ LockWorkStation
 IsZoomed
 GdiFlush
 GetTextExtentPoint32W
+WM_CHAR
+WM_KEYDOWN
+WM_KILLFOCUS
+WM_ACTIVATE
+WM_MOUSEWHEEL
+SetFocus
+WM_SETFOCUS

@@ -112,6 +112,19 @@ internal sealed partial class ShellApp
             {
                 menubar = new { mb.X, mb.Y, mb.Width, mb.Height };
             }
+            // Spotlight: opened programmatically (global key delivery is checked by a human), then a real query is run.
+            var tcs = new TaskCompletionSource();
+            _host.Post(() => { _spotlight.Show(); _spotlight.TypeForTesting("12*(3+4)"); tcs.SetResult(); });
+            await tcs.Task.ConfigureAwait(false);
+            await Task.Delay(800).ConfigureAwait(false);
+            Add("spotlight-window", _spotlight.WindowVisible, $"visible={_spotlight.WindowVisible}");
+            var top = _spotlight.Results.Count > 0 ? _spotlight.Results[0] : null;
+            Add("spotlight-calculator", top is { Kind: DZA.Core.Search.ResultKind.Calculation, Title: "84" }, $"first result: {top?.Kind} {top?.Title}");
+            Add("spotlight-index", _spotlight.IndexedCount > 0, $"{_spotlight.IndexedCount} apps/files indexed");
+            var tcs2 = new TaskCompletionSource();
+            _host.Post(() => { _spotlight.Hide(); tcs2.SetResult(); });
+            await tcs2.Task.ConfigureAwait(false);
+            Add("spotlight-closes", !_spotlight.WindowVisible, "hidden again");
             var runningNow = DZA.Platform.Win32.Shell.WindowEnumerator.RunningApps();
             Add("running-apps-snapshot", true, $"{runningNow.Count} apps with windows: {string.Join(", ", runningNow.Select(a => a.Name).Take(6))}");
             var hidden = (taskbar.GetState() & 1) != 0;

@@ -27,6 +27,8 @@ internal sealed partial class ShellApp : IDisposable
     private readonly bool _safeMode;
     private readonly WatchdogComponent _watchdog;
     private readonly GlassShellComponent _glass;
+    private readonly SpotlightController _spotlight;
+    private readonly List<int> _featureKeys = [];
     private readonly ShellController _controller;
     private readonly UpdateService _updates;
     private readonly bool _canSaveConfig;
@@ -57,6 +59,8 @@ internal sealed partial class ShellApp : IDisposable
 
         _watchdog = new WatchdogComponent(_config.Shortcuts.EmergencyRestore, () => _host.Post(OnEmergency), log);
         _glass = new GlassShellComponent(_host, () => _config, log);
+        _spotlight = new SpotlightController(_glass);
+        _glass.SearchRequested = () => _host.Post(_spotlight.Toggle);
         var taskbar = new TaskbarComponent(() => _config.Taskbar.Mode, _journal,
             new TaskbarAutoHideChange(new Win32TaskbarState()), log, () => _watchdog.IsArmed);
         // Order: watchdog first (precondition), dock visible, taskbar hidden last. Disabled in reverse.
@@ -140,11 +144,48 @@ internal sealed partial class ShellApp : IDisposable
             : $"Could not start ({result.FailedComponent}: {result.Error}). Windows is unchanged.";
         _log.Info("shell", _lastResult);
         Persist(c => c with { General = c.General with { EnvironmentEnabled = result.Success } });
+        if (result.Success)
+        {
+            RegisterFeatureKeys();
+        }
         _host.Post(RefreshTooltip);
+    }
+
+    /// <summary>Feature shortcuts are held only while macOS mode is on, so other applications keep these chords otherwise.</summary>
+    private void RegisterFeatureKeys()
+    {
+        UnregisterFeatureKeys();
+        void Add(string text, Action action)
+        {
+            if (KeyChord.TryParse(text, out var chord))
+            {
+                var r = _host.RegisterHotKey(chord, () => _host.Post(action));
+                if (r.Registered)
+                {
+                    _featureKeys.Add(r.Id);
+                }
+                else
+                {
+                    _log.Warn("hotkey", $"Shortcut {r.Chord} unavailable (error {r.Win32Error}); use the menu bar instead.");
+                }
+            }
+        }
+        Add(_config.Shortcuts.Spotlight, _spotlight.Toggle);
+    }
+
+    private void UnregisterFeatureKeys()
+    {
+        foreach (var id in _featureKeys)
+        {
+            _host.UnregisterHotKey(id);
+        }
+        _featureKeys.Clear();
     }
 
     private async Task DisableAsync()
     {
+        UnregisterFeatureKeys();
+        _spotlight.Hide();
         await _controller.DisableAsync().ConfigureAwait(true);
         _lastResult = "Windows mode (everything restored).";
         Persist(c => c with { General = c.General with { EnvironmentEnabled = false } });
@@ -357,6 +398,7 @@ internal sealed partial class ShellApp : IDisposable
         _healthTimer?.Dispose();
         _updates.Dispose();
         _watchdog.Dispose();
+        _spotlight.Dispose();
         _glass.Dispose();
         _controller.Dispose();
         _host.Dispose();

@@ -15,7 +15,8 @@ public sealed record GlassWindowOptions(
     int X, int Y, int Width, int Height,
     int MonitorLeft, int MonitorTop, int MonitorWidth, int MonitorHeight,
     BackdropMode Backdrop, bool ExcludeFromCapture, float RefractionStrength, float BlurStrength, float Transparency,
-    GlassComplexity Complexity = GlassComplexity.Maximum);
+    GlassComplexity Complexity = GlassComplexity.Maximum,
+    bool Activatable = false);
 
 /// <summary>
 /// A borderless, non-activating, per-pixel-transparent window presented through DirectComposition. It is OUR
@@ -50,10 +51,13 @@ public sealed class GlassWindow : NativeWindow
         _dark = dark;
         _log = log;
 
-        CreateNative(ClassName, WINDOW_STYLE.WS_POPUP,
-            WINDOW_EX_STYLE.WS_EX_NOREDIRECTIONBITMAP | WINDOW_EX_STYLE.WS_EX_TOPMOST |
-            WINDOW_EX_STYLE.WS_EX_TOOLWINDOW | WINDOW_EX_STYLE.WS_EX_NOACTIVATE,
-            options.X, options.Y, options.Width, options.Height);
+        // Display surfaces (Dock, menu bar) never take focus. Surfaces with a text field (Spotlight, settings) must be activatable.
+        var exStyle = WINDOW_EX_STYLE.WS_EX_NOREDIRECTIONBITMAP | WINDOW_EX_STYLE.WS_EX_TOPMOST | WINDOW_EX_STYLE.WS_EX_TOOLWINDOW;
+        if (!options.Activatable)
+        {
+            exStyle |= WINDOW_EX_STYLE.WS_EX_NOACTIVATE;
+        }
+        CreateNative(ClassName, WINDOW_STYLE.WS_POPUP, exStyle, options.X, options.Y, options.Width, options.Height);
 
         if (options.ExcludeFromCapture)
         {
@@ -88,6 +92,16 @@ public sealed class GlassWindow : NativeWindow
         }
     }
 
+    /// <summary>Raised on the UI thread when an activatable window loses keyboard focus (the user clicked elsewhere).</summary>
+    public event Action? Deactivated;
+
+    /// <summary>Brings an activatable window to the foreground with keyboard focus.</summary>
+    public void Activate()
+    {
+        PInvoke.SetForegroundWindow(Handle);
+        PInvoke.SetFocus(Handle);
+    }
+
     /// <summary>Raised on the UI thread when a frame is needed (pointer activity).</summary>
     public event Action? FrameRequested;
 
@@ -104,6 +118,9 @@ public sealed class GlassWindow : NativeWindow
         _visible = false;
         PInvoke.ShowWindow(Handle, SHOW_WINDOW_CMD.SW_HIDE);
     }
+
+    /// <summary>The current options with a new position (size unchanged).</summary>
+    public GlassWindowOptions CurrentOptionsWithPosition(int x, int y) => _options with { X = x, Y = y };
 
     /// <summary>Moves/resizes the window (e.g. after a display change) keeping it on a valid monitor.</summary>
     public void SetBounds(GlassWindowOptions options)
@@ -199,7 +216,30 @@ public sealed class GlassWindow : NativeWindow
         switch (msg)
         {
             case var m when m == PInvoke.WM_MOUSEACTIVATE:
-                return (LRESULT)(nint)PInvoke.MA_NOACTIVATE;   // never steal focus from the user's app
+                // Display surfaces never steal focus from the user's app; text surfaces take it when clicked.
+                return (LRESULT)(nint)(_options.Activatable ? 1 /* MA_ACTIVATE */ : PInvoke.MA_NOACTIVATE);
+
+            case var m when m == PInvoke.WM_CHAR:
+                _content.KeyChar((char)wParam.Value);
+                FrameRequested?.Invoke();
+                return (LRESULT)0;
+
+            case var m when m == PInvoke.WM_KEYDOWN:
+                _content.KeyDown((int)wParam.Value);
+                FrameRequested?.Invoke();
+                return (LRESULT)0;
+
+            case var m when m == PInvoke.WM_KILLFOCUS:
+                if (_options.Activatable)
+                {
+                    Deactivated?.Invoke();
+                }
+                return (LRESULT)0;
+
+            case var m when m == PInvoke.WM_MOUSEWHEEL:
+                _content.PointerWheel((short)((wParam.Value >> 16) & 0xFFFF));
+                FrameRequested?.Invoke();
+                return (LRESULT)0;
 
             case var m when m == PInvoke.WM_NCHITTEST:
             {

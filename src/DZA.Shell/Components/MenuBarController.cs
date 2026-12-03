@@ -304,7 +304,7 @@ public sealed class MenuBarController : IDisposable
 }
 
 /// <summary>Menu bar glyphs drawn from simple signed-distance shapes (no icon font needed, crisp at any scale).</summary>
-internal static class MenuIcons
+public static class MenuIcons
 {
     private static float RoundBox(float x, float y, float cx, float cy, float hx, float hy, float r)
     {

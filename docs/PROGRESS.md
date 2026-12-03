@@ -8,7 +8,7 @@ real hardware._
 
 | Item | Status |
 |---|---|
-| Linux build + 178 unit tests (config, journal, update trust, key policy, rollback and guard logic, render plan) | **pass** (CI, every push) |
+| Linux build + 203 unit tests (config, journal, update trust, key policy, rollback and guard logic, render plan) | **pass** (CI, every push) |
 | Windows build, warnings-as-errors, dependency vulnerability scan | **pass** on CI VM |
 | HLSL compile with `fxc` + runtime shader compile + Direct3D 11 init | **pass** on CI VM (software renderer) |
 | App start, tray, glass dock window visible, frames rendered | **pass** on CI VM; dock detected in a screenshot |
@@ -20,6 +20,7 @@ real hardware._
 | Failing update (crashes at start-up) -> independent guard rolls back, settings kept, bad version remembered, Windows clean | **pass** on CI VM |
 | Real Dock (icons, running dots, pinning, drag-reorder, launch/activate/quit, context menu) | **written, compiles, 12 model tests pass on Linux**; on Windows only the smoke checks (icon extraction, entries, icons loaded) run in CI - behaviour with a real mouse is **NOT TESTED** |
 | Menu bar (logo menu with lock/sleep/restart/shut down, active app + Window menu, battery, search, Control Center, clock) with space reserved via the appbar API | **written and compiles**; CI smoke checks text rendering, bar visibility, work-area reservation and its restoration; looks and behaviour with a real mouse **NOT TESTED** |
+| Spotlight (Ctrl+Alt+Space or menu-bar magnifier): app/recent-file search, calculator, web row | search ranking and calculator **pass** unit tests (26 on Linux); window, typing and icons only smoke-tested on the CI VM; real typing/hotkey **NOT TESTED** |
 | Visual fidelity of the glass, dock feel | **NOT TESTED** (needs a human on a real display) |
 | Real GPU, multi-monitor, mixed DPI, full-screen games, sleep/wake, battery | **NOT TESTED** |
 | Update from the public releases repo | **NOT TESTED** - repo not created (awaiting approval) |

@@ -15,7 +15,7 @@ public sealed record TrayMenuItem(string Text, Action? OnClick = null, bool Enab
     public bool IsSeparator => Text.Length == 0;
 }
 
-public sealed record HotKeyResult(bool Registered, int Win32Error, string Chord)
+public sealed record HotKeyResult(bool Registered, int Win32Error, string Chord, int Id = 0)
 {
     /// <summary>ERROR_HOTKEY_ALREADY_REGISTERED: another application owns this shortcut.</summary>
     public bool IsConflict => !Registered && Win32Error == 1409;
@@ -73,7 +73,16 @@ public sealed unsafe class HostWindow : NativeWindow
             return new HotKeyResult(false, Marshal.GetLastWin32Error(), chord.Format());
         }
         _hotKeys[id] = handler;
-        return new HotKeyResult(true, 0, chord.Format());
+        return new HotKeyResult(true, 0, chord.Format(), id);
+    }
+
+    /// <summary>Releases one shortcut so other applications can use it again.</summary>
+    public void UnregisterHotKey(int id)
+    {
+        if (_hotKeys.Remove(id))
+        {
+            PInvoke.UnregisterHotKey(Handle, id);
+        }
     }
 
     /// <summary>Unregisters every shortcut; called when macOS mode is disabled.</summary>

@@ -16,7 +16,7 @@ namespace DZA.Shell.Components;
 /// windows are ours; no other window is touched. Created and destroyed on the UI thread whatever thread the controller runs on.
 /// </summary>
 public sealed class GlassShellComponent(
-    HostWindow host, Func<AppConfig> config, IDiagnosticLog log) : IShellComponent, IDisposable
+    HostWindow host, Func<AppConfig> config, IDiagnosticLog log) : IShellComponent, IGlassHost, IDisposable
 {
     private GlassDevice? _device;
     private GlassPipeline? _pipeline;
@@ -45,6 +45,56 @@ public sealed class GlassShellComponent(
     public SamplerStatus? SamplerStatus => _sampler?.Status;
     public long FramesRendered => _renderer?.FramesRendered ?? 0;
     public (int X, int Y, int Width, int Height)? WindowBounds { get; private set; }
+    private readonly List<GlassWindow> _extraWindows = [];
+
+    public HostWindow Host => host;
+    public GlassDevice? Device => _device;
+    public MonitorDescriptor? Monitor => _monitor;
+    public IDiagnosticLog Log => log;
+    public bool IsDark => IsDarkMode(config());
+    public bool IsActive => _window is not null;
+    public event Action? Destroying;
+
+    private IEnumerable<GlassWindow> AllWindows()
+    {
+        if (_window is not null)
+        {
+            yield return _window;
+        }
+        if (_barWindow is not null)
+        {
+            yield return _barWindow;
+        }
+        foreach (var w in _extraWindows)
+        {
+            yield return w;
+        }
+    }
+
+    public GlassWindow CreateWindow(IGlassContent content, int x, int y, int width, int height, bool activatable)
+    {
+        var cfg = config();
+        var monitor = _monitor ?? throw new InvalidOperationException("The glass layer is not running.");
+        var plan = CurrentPlan;
+        var options = new GlassWindowOptions(x, y, width, height,
+            monitor.Bounds.Left, monitor.Bounds.Top, monitor.Bounds.Width, monitor.Bounds.Height,
+            ToBackdrop(plan.Backdrop), ExcludeFromCapture: plan.ExcludeFromCapture,
+            (float)cfg.Glass.RefractionStrength, (float)cfg.Glass.BlurStrength, (float)cfg.Glass.Transparency,
+            ToComplexity(plan.Tier), activatable);
+        var window = new GlassWindow(_device!, _pipeline!, content, options, IsDarkMode(cfg), log);
+        _renderer!.Add(window);
+        _extraWindows.Add(window);
+        return window;
+    }
+
+    public void DestroyWindow(GlassWindow window)
+    {
+        window.Hide();
+        _renderer?.Remove(window);
+        _extraWindows.Remove(window);
+        window.Dispose();
+    }
+
     public Action? SearchRequested { get; set; }
     public Action? ControlCenterRequested { get; set; }
     public Action? ClockRequested { get; set; }
@@ -79,11 +129,10 @@ public sealed class GlassShellComponent(
             {
                 return;
             }
-            var dark = IsDark(config());
-            _window.Dark = dark;
-            if (_barWindow is not null)
+            var dark = IsDarkMode(config());
+            foreach (var w in AllWindows())
             {
-                _barWindow.Dark = dark;
+                w.Dark = dark;
             }
             _menu?.Redraw();
             ApplyPlan();
@@ -91,7 +140,7 @@ public sealed class GlassShellComponent(
         });
     }
 
-    private static bool IsDark(AppConfig cfg) => cfg.Appearance.Mode switch
+    private static bool IsDarkMode(AppConfig cfg) => cfg.Appearance.Mode switch
     {
         AppearanceMode.Dark => true,
         AppearanceMode.Light => false,
@@ -125,8 +174,10 @@ public sealed class GlassShellComponent(
         if (plan.SampleDesktop && _sampler is null && !_suspended)
         {
             // Hide our window from capture BEFORE the first frame is taken, so we never sample ourselves.
-            _window.SetExcludeFromCapture(true);
-            _barWindow?.SetExcludeFromCapture(true);
+            foreach (var w in AllWindows())
+            {
+                w.SetExcludeFromCapture(true);
+            }
             var monitor = MonitorEnumerator.Primary();
             if (monitor is not null)
             {
@@ -143,16 +194,15 @@ public sealed class GlassShellComponent(
 
         if (!plan.ExcludeFromCapture)
         {
-            _window.SetExcludeFromCapture(false);   // only after sampling has stopped
-            _barWindow?.SetExcludeFromCapture(false);
-        }
-        foreach (var w in new[] { _window, _barWindow })
-        {
-            if (w is not null)
+            foreach (var w in AllWindows())
             {
-                w.Complexity = ToComplexity(plan.Tier);
-                w.Backdrop = ToBackdrop(plan.Backdrop);
+                w.SetExcludeFromCapture(false);   // only after sampling has stopped
             }
+        }
+        foreach (var w in AllWindows())
+        {
+            w.Complexity = ToComplexity(plan.Tier);
+            w.Backdrop = ToBackdrop(plan.Backdrop);
         }
         if (_renderer is not null)
         {
@@ -187,7 +237,7 @@ public sealed class GlassShellComponent(
 
         _options = options;
         WindowBounds = (x, y, w, h);
-        _window = new GlassWindow(_device, _pipeline, _content, options, IsDark(cfg), log);
+        _window = new GlassWindow(_device, _pipeline, _content, options, IsDarkMode(cfg), log);
         _renderer.Add(_window);
         ApplyPlan();   // starts the sampler (after the capture exclusion is in place) when the plan calls for it
         _window.Show();
@@ -216,7 +266,7 @@ public sealed class GlassShellComponent(
             ToBackdrop(plan.Backdrop), ExcludeFromCapture: plan.ExcludeFromCapture,
             (float)cfg.Glass.RefractionStrength * 0.6f, (float)cfg.Glass.BlurStrength, (float)cfg.Glass.Transparency,
             ToComplexity(plan.Tier));
-        _barWindow = new GlassWindow(_device!, _pipeline!, _barContent, options, IsDark(cfg), log);
+        _barWindow = new GlassWindow(_device!, _pipeline!, _barContent, options, IsDarkMode(cfg), log);
         _renderer!.Add(_barWindow);
 
         // Reserve the strip through the documented appbar API so maximised windows stop below the bar.
@@ -230,7 +280,7 @@ public sealed class GlassShellComponent(
         }
         _barOrigin = (x, y);
         MenuBarBounds = (x, y, width, windowHeight);
-        _menu = new MenuBarController(host, _barContent, _barOverlay, () => IsDark(config()), scale, barHeight, () => _barOrigin, log)
+        _menu = new MenuBarController(host, _barContent, _barOverlay, () => IsDarkMode(config()), scale, barHeight, () => _barOrigin, log)
         {
             SearchRequested = () => SearchRequested?.Invoke(),
             ControlCenterRequested = () => ControlCenterRequested?.Invoke(),
@@ -304,6 +354,11 @@ public sealed class GlassShellComponent(
 
     private void DestroyAll()
     {
+        Destroying?.Invoke();
+        foreach (var extra in _extraWindows.ToList())
+        {
+            DestroyWindow(extra);
+        }
         _dock?.Dispose();
         _dock = null;
         _menu?.Dispose();

@@ -23,6 +23,21 @@ public interface IGlassContent
     /// <summary>False for window areas that must let clicks fall through to what is underneath (UI thread).</summary>
     bool HitTest(float x, float y) => true;
 
+    /// <summary>A character typed into an activatable window (UI thread).</summary>
+    void KeyChar(char c)
+    {
+    }
+
+    /// <summary>A virtual key pressed in an activatable window (UI thread).</summary>
+    void KeyDown(int virtualKey)
+    {
+    }
+
+    /// <summary>Mouse wheel turned over the window; positive = away from the user (UI thread).</summary>
+    void PointerWheel(int delta)
+    {
+    }
+
     /// <summary>Mouse button pressed over the window (UI thread).</summary>
     void PointerDown(float x, float y, PointerButton button)
     {
