@@ -131,7 +131,6 @@ jobs:
   update-rollback-e2e:
     name: Update + rollback end-to-end (Windows, real installer)
     runs-on: windows-latest
-    continue-on-error: true   # informational until the owners decide to gate on it
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4

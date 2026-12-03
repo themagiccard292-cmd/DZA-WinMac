@@ -14,7 +14,10 @@
 * Re-using the macOS Tahoe look: shapes, motion and layout are original recreations; no Apple assets are used.
 * Fullscreen exclusive games and some protected video surfaces cannot be overlaid; the dock hides for them.
 * Updates are served from a separate public releases repo (`DISTRIBUTION.md`) that has **not been created yet**; no stable release exists.
-* Automatic rollback is implemented and unit-tested; its end-to-end behaviour with the real installer is verified only on a CI VM, and the
-  exact `Update.exe` command-line behaviour is confirmed there, not on user machines.
+* Automatic rollback is implemented, unit-tested, and exercised end-to-end with the real Velopack installer on a CI VM (healthy update commits;
+  an update that crashes at start-up is rolled back, settings kept, version remembered as bad). Not yet seen on real user PCs, with
+  antivirus products that lock files, on non-NTFS volumes, or with a rollback that itself fails on real hardware (safe mode is unit-tested only).
+* Rollback uses a hard-linked snapshot of the installed folder rather than the installer's `apply --package`, which is therefore not used (and
+  its syntax remains unverified). Velopack's auto-apply-at-start-up is switched off because it re-applied a downloaded broken package.
 * Unsigned builds trigger SmartScreen warnings (see SIGNING.md).
 * Dock tiles are placeholders, not real application icons yet.
