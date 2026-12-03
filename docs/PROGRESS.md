@@ -25,6 +25,7 @@ real hardware._
 | Real-wallpaper glass backdrop (your own wallpaper file is decoded in-process; no screen capture) | decode path smoke-tested on the CI VM with a generated picture; appearance on your wallpaper **NOT TESTED** |
 | Launcher (Launchpad grid), Mission Control (window cards, Show Desktop), Widgets (calendar + system gauges, from the clock) | calendar maths unit-tested; each opens/closes in the CI smoke test; layout, input feel and Show Desktop **NOT TESTED** by a human; Mission Control has no live window pictures yet |
 | Settings window (General, Appearance, Glass, Dock, Shortcuts, Updates, About; open-at-login, theme, glass quality + sliders, restore Windows) | **written and compiles**; CI opens it, draws all 7 pages and closes it; clicking, sliders, open-at-login and live glass tuning **NOT TESTED** on real hardware |
+| Glass tuned toward the macOS Tahoe reference (clearer tint, thin soft edge, no glow, reduced colour fringing), airier Dock proportions, name label above the hovered icon | shader compiles in CI; the label window opens in the smoke test; whether it actually **looks like Tahoe on your display is NOT TESTED** (a CI VM has no GPU) |
 | Visual fidelity of the glass, dock feel | **NOT TESTED** (needs a human on a real display) |
 | Real GPU, multi-monitor, mixed DPI, full-screen games, sleep/wake, battery | **NOT TESTED** |
 | Update from the public releases repo | **NOT TESTED** - repo not created (awaiting approval) |
