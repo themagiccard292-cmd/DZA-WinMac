@@ -270,6 +270,16 @@ public sealed class DockController : IDisposable
         RequestRefresh();
     }
 
+    /// <summary>Puts the Dock back to the default apps (the user's choice from Settings). UI thread.</summary>
+    public void ResetToDefaults()
+    {
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        _pinned = DockModel.Defaults(File.Exists, windows, pf86);
+        SavePinned();
+        RequestRefresh();
+    }
+
     private void SavePinned()
     {
         try

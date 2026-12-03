@@ -36,3 +36,5 @@ software rendering (no GPU) forces the tinted fallback.
 3. **Own wallpaper + live blur of known surfaces** (what Compatibility does) - closest safe approximation; extend rather than sample.
 
 No hooks, no injection, no protected-content bypass: DRM/protected content and the secure desktop are never captured.
+
+Note: the default glass backdrop decodes your wallpaper image file in-process (SystemParametersInfo + WinRT BitmapDecoder). That is a file read, not a screen capture, and works in every mode.

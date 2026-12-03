@@ -58,6 +58,7 @@ public sealed class MenuBarController : IDisposable
     public Action? ClockRequested { get; set; }
     public Action? LauncherRequested { get; set; }
     public Action? MissionControlRequested { get; set; }
+    public Action? SettingsRequested { get; set; }
 
     /// <summary>The text of the bar as last drawn (for diagnostics and the smoke test).</summary>
     public string Summary => $"{_appName} | {_clock}" + (_battery is { } b ? $" | battery {b.Percent}%" : string.Empty);
@@ -229,7 +230,7 @@ public sealed class MenuBarController : IDisposable
                             new TrayMenuItem("About DZA WinMac", () => Dialogs.Info("DZA WinMac", $"DZA WinMac {BuildInfo.Version}\nA reversible macOS-style desktop layer. Windows stays Windows underneath.")),
                             new TrayMenuItem("Launchpad", () => LauncherRequested?.Invoke()),
                             new TrayMenuItem("Mission Control", () => MissionControlRequested?.Invoke()),
-                            new TrayMenuItem("System Settings…", () => OpenSettings()),
+                            new TrayMenuItem("System Settings…", () => { if (SettingsRequested is { } open) { open(); } else { OpenSettings(); } }),
                             TrayMenuItem.Separator,
                             new TrayMenuItem("Lock Screen", PowerActions.Lock),
                             new TrayMenuItem("Sleep", PowerActions.Sleep),

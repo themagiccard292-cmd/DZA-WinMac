@@ -90,3 +90,18 @@ Please attach `logs\` + the newest `selftest-*.json`, your Windows version, GPU,
 No telemetry. Desktop sampling (off by default) copies pixels GPU-to-GPU only; frames are never saved, recorded, read by
 the CPU or sent anywhere; protected content and the secure desktop are never captured; it pauses for full-screen apps.
 While it is on, the dock is excluded from screenshots/screen sharing (a Windows limitation, see LIMITATIONS.md).
+
+## Feature checklist for a real PC (please tick and report)
+
+Switch macOS mode on (tray menu or Ctrl+Alt+M), then try each. Report anything that looks or behaves wrong, with a photo of the screen.
+
+- [ ] Dock: icons are the real app icons; running apps have a dot; click launches/activates; drag reorders; right-click shows Open / Keep / Remove / Quit; magnification on hover.
+- [ ] Menu bar: logo menu (About, Launchpad, Mission Control, System Settings, Lock/Sleep/Restart/Shut Down/Log Out), app name follows the front window, battery, clock. Windows aren't hidden behind it.
+- [ ] Spotlight (Ctrl+Alt+Space): type an app name, press Enter; type `12*7`; Esc closes.
+- [ ] Control Center (menu-bar toggle icon): Wi-Fi, Bluetooth, dark mode, volume slider, mute, media buttons.
+- [ ] Launcher (Ctrl+Alt+L): grid of apps, type to filter, mouse wheel pages.
+- [ ] Mission Control (Ctrl+Alt+Up): click a card to bring that window up. Show Desktop (Ctrl+Alt+D) twice.
+- [ ] Widgets (click the clock): calendar and CPU/memory/disk/battery gauges.
+- [ ] Settings (logo menu > System Settings...): every page; try the toggles, the glass sliders (look should change live), Reset Dock, Check now.
+- [ ] Turn macOS mode off: taskbar and work area return to normal. Ctrl+Alt+Shift+R also restores Windows.
+- [ ] Multi-monitor, display scaling above 100%, a full-screen game or video (overlays should hide), sleep/wake.

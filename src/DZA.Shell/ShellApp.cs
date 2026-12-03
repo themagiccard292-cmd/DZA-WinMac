@@ -73,6 +73,7 @@ internal sealed partial class ShellApp : IDisposable
         _glass.LauncherRequested = () => _host.Post(_launcher.Toggle);
         _mission = new MissionControlController(_glass, _iconCache);
         _glass.MissionControlRequested = () => _host.Post(_mission.Toggle);
+        _glass.SettingsRequested = () => _host.Post(() => { _widgets.Hide(); _controlCenter.Hide(); Settings.Show(); });
         _glass.ClockRequested = () => _host.Post(() => { _controlCenter.Hide(); _widgets.Toggle(); });
         var taskbar = new TaskbarComponent(() => _config.Taskbar.Mode, _journal,
             new TaskbarAutoHideChange(new Win32TaskbarState()), log, () => _watchdog.IsArmed);
@@ -205,6 +206,7 @@ internal sealed partial class ShellApp : IDisposable
         _controlCenter.Hide();
         _launcher.Hide();
         _mission.Hide();
+        _settings?.Hide();
         _widgets.Hide();
         await _controller.DisableAsync().ConfigureAwait(true);
         _lastResult = "Windows mode (everything restored).";
@@ -282,6 +284,7 @@ internal sealed partial class ShellApp : IDisposable
         {
             new($"DZA WinMac {BuildInfo.Version}", Enabled: false),
             new(active ? "Switch to Windows mode" : "Switch to macOS mode", () => _ = ToggleAsync()),
+            new("Settings…", () => Settings.Show(), Enabled: active),
             TrayMenuItem.Separator,
             new("Auto-hide Windows taskbar in macOS mode", () =>
                 {
@@ -427,6 +430,7 @@ internal sealed partial class ShellApp : IDisposable
         _watchdog.Dispose();
         _widgets.Dispose();
         _mission.Dispose();
+        _settings?.Dispose();
         _launcher.Dispose();
         _controlCenter.Dispose();
         _spotlight.Dispose();

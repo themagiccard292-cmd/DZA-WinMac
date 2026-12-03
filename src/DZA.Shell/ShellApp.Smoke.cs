@@ -204,6 +204,28 @@ internal sealed partial class ShellApp
             _host.Post(() => { _widgets.Hide(); tcs11.SetResult(); });
             await tcs11.Task.ConfigureAwait(false);
             Add("widgets-closes", !_widgets.WindowVisible, "hidden again");
+            // Settings: opened programmatically; each page is drawn and the controls registered.
+            var tcs12 = new TaskCompletionSource();
+            _host.Post(() => { Settings.Show(); tcs12.SetResult(); });
+            await tcs12.Task.ConfigureAwait(false);
+            await Task.Delay(2000).ConfigureAwait(false);
+            Add("settings-window", Settings.WindowVisible, $"visible={Settings.WindowVisible}");
+            Add("settings-controls", Settings.ControlCount > 5, $"controls={Settings.ControlCount}");
+            var pagesOk = true;
+            for (var page = 0; page < 7; page++)
+            {
+                var tcsP = new TaskCompletionSource();
+                var pageIndex = page;
+                _host.Post(() => { Settings.ShowPage(pageIndex); tcsP.SetResult(); });
+                await tcsP.Task.ConfigureAwait(false);
+                await Task.Delay(300).ConfigureAwait(false);
+                pagesOk &= Settings.ControlCount > 0;
+            }
+            Add("settings-pages", pagesOk, "all 7 pages drawn");
+            var tcs13 = new TaskCompletionSource();
+            _host.Post(() => { Settings.Hide(); tcs13.SetResult(); });
+            await tcs13.Task.ConfigureAwait(false);
+            Add("settings-closes", !Settings.WindowVisible, "hidden again");
             var runningNow = DZA.Platform.Win32.Shell.WindowEnumerator.RunningApps();
             Add("running-apps-snapshot", true, $"{runningNow.Count} apps with windows: {string.Join(", ", runningNow.Select(a => a.Name).Take(6))}");
             var hidden = (taskbar.GetState() & 1) != 0;

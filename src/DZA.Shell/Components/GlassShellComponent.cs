@@ -110,11 +110,14 @@ public sealed class GlassShellComponent(
     public Action? ClockRequested { get; set; }
     public Action? LauncherRequested { get; set; }
     public Action? MissionControlRequested { get; set; }
+    public Action? SettingsRequested { get; set; }
     public string MenuBarSummary => _menu?.Summary ?? "off";
     public int MenuBarPixels => _menu?.NonEmptyPixels ?? 0;
     public bool MenuBarVisible => _barWindow?.IsVisible ?? false;
     public bool MenuBarReservesSpace => _appBar?.IsActive ?? false;
     public (int X, int Y, int Width, int Height)? MenuBarBounds { get; private set; }
+
+    public void ResetDock() => host.Post(() => _dock?.ResetToDefaults());
 
     public int DockEntries => _dock?.EntryCount ?? 0;
     public int DockIconsLoaded => _dock?.IconsLoaded ?? 0;
@@ -211,10 +214,13 @@ public sealed class GlassShellComponent(
                 w.SetExcludeFromCapture(false);   // only after sampling has stopped
             }
         }
+        var glass = config().Glass;
         foreach (var w in AllWindows())
         {
             w.Complexity = ToComplexity(plan.Tier);
             w.Backdrop = ToBackdrop(plan.Backdrop);
+            var k = ReferenceEquals(w, _barWindow) ? 0.6f : 1f;   // the thin menu bar bends light less than the Dock
+            w.Tune((float)glass.RefractionStrength * k, (float)glass.BlurStrength, (float)glass.Transparency);
         }
         if (_renderer is not null)
         {
@@ -371,6 +377,7 @@ public sealed class GlassShellComponent(
             ClockRequested = () => ClockRequested?.Invoke(),
             LauncherRequested = () => LauncherRequested?.Invoke(),
             MissionControlRequested = () => MissionControlRequested?.Invoke(),
+            SettingsRequested = () => SettingsRequested?.Invoke(),
         };
         _barWindow.Show();
         log.Info("menubar", $"Menu bar shown ({width}x{barHeight}px at {scale:0.##}x); space reserved: {reserved is not null}.");

@@ -20,4 +20,12 @@
 * Rollback uses a hard-linked snapshot of the installed folder rather than the installer's `apply --package`, which is therefore not used (and
   its syntax remains unverified). Velopack's auto-apply-at-start-up is switched off because it re-applied a downloaded broken package.
 * Unsigned builds trigger SmartScreen warnings (see SIGNING.md).
-* Dock tiles are placeholders, not real application icons yet.
+* Dock, menu bar, Spotlight, Launcher, Mission Control, Widgets, Control Center and Settings are implemented but have only been smoke-tested on a
+  CI VM (software renderer, no GPU, no real input). Treat every one of them as unverified on real hardware until you have tried it.
+* Mission Control shows a card per window (app icon, name, title) - there are no live window pictures yet.
+* Notifications from other apps cannot be read by a desktop app, so they stay in the Windows notification centre; Widgets does not mirror them.
+* The glass backdrop in the default mode is your wallpaper file, not the windows behind the Dock/panels.
+* Drop-down menus (logo menu, Window menu, Dock right-click) are native Windows popup menus, not glass.
+* The menu bar reserves its space with the documented appbar API; some full-screen-style apps may ignore it.
+* "Show Desktop" minimises windows and restores them again with the same shortcut; it does not use Windows' own Show Desktop.
+* Spotlight searches app names and recent files; it does not search file contents.

@@ -119,6 +119,16 @@ public sealed class GlassWindow : NativeWindow
         PInvoke.ShowWindow(Handle, SHOW_WINDOW_CMD.SW_HIDE);
     }
 
+    /// <summary>Changes the user-adjustable look (refraction, blur, transparency) without recreating anything.</summary>
+    public void Tune(float refraction, float blur, float transparency)
+    {
+        lock (_renderLock)
+        {
+            _options = _options with { RefractionStrength = refraction, BlurStrength = blur, Transparency = transparency };
+        }
+        FrameRequested?.Invoke();
+    }
+
     /// <summary>The current options with a new position (size unchanged).</summary>
     public GlassWindowOptions CurrentOptionsWithPosition(int x, int y) => _options with { X = x, Y = y };
 

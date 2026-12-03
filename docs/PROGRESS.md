@@ -24,6 +24,7 @@ real hardware._
 | Control Center (Wi-Fi/Bluetooth radios, dark mode, volume + mute, now playing, Settings shortcuts) | **written and compiles**; CI only opens it and reads state (a VM has no radios/speaker); toggles and slider **NOT TESTED** on real hardware |
 | Real-wallpaper glass backdrop (your own wallpaper file is decoded in-process; no screen capture) | decode path smoke-tested on the CI VM with a generated picture; appearance on your wallpaper **NOT TESTED** |
 | Launcher (Launchpad grid), Mission Control (window cards, Show Desktop), Widgets (calendar + system gauges, from the clock) | calendar maths unit-tested; each opens/closes in the CI smoke test; layout, input feel and Show Desktop **NOT TESTED** by a human; Mission Control has no live window pictures yet |
+| Settings window (General, Appearance, Glass, Dock, Shortcuts, Updates, About; open-at-login, theme, glass quality + sliders, restore Windows) | **written and compiles**; CI opens it, draws all 7 pages and closes it; clicking, sliders, open-at-login and live glass tuning **NOT TESTED** on real hardware |
 | Visual fidelity of the glass, dock feel | **NOT TESTED** (needs a human on a real display) |
 | Real GPU, multi-monitor, mixed DPI, full-screen games, sleep/wake, battery | **NOT TESTED** |
 | Update from the public releases repo | **NOT TESTED** - repo not created (awaiting approval) |
