@@ -31,6 +31,7 @@ public sealed class GlassShellComponent(
     private DockContent? _content;
     private IconAtlas? _atlas;
     private DockController? _dock;
+    private DockTooltip? _tooltip;
     private GlassWindowOptions? _options;
     private MonitorDescriptor? _monitor;
     private DesktopSampler? _sampler;
@@ -116,6 +117,20 @@ public sealed class GlassShellComponent(
     public bool MenuBarVisible => _barWindow?.IsVisible ?? false;
     public bool MenuBarReservesSpace => _appBar?.IsActive ?? false;
     public (int X, int Y, int Width, int Height)? MenuBarBounds { get; private set; }
+
+    /// <summary>Smoke test: shows the dock name label above the middle of the dock and reports whether its window appeared.</summary>
+    public bool TooltipProbe(bool show)
+    {
+        if (show && _content is not null && WindowBounds is { } wb)
+        {
+            _tooltip?.Show("Finder", wb.Width / 2f, wb.Height - (90 * (_content.DpiScale)));
+        }
+        else
+        {
+            _tooltip?.Hide();
+        }
+        return _tooltip?.Visible ?? false;
+    }
 
     public void ResetDock() => host.Post(() => _dock?.ResetToDefaults());
 
@@ -266,6 +281,18 @@ public sealed class GlassShellComponent(
         _renderer.SetWallpaper(_wallpaper);
         _wallpaperTimer = new System.Threading.Timer(_ => ReloadWallpaper(), null, TimeSpan.Zero, TimeSpan.FromSeconds(15));
 
+        _tooltip = new DockTooltip(this, () => WindowBounds is { } wb ? (wb.X, wb.Y) : null);
+        _content.HoverChanged += (label, cx, top) => host.Post(() =>
+        {
+            if (label is null)
+            {
+                _tooltip?.Hide();
+            }
+            else
+            {
+                _tooltip?.Show(label, cx, top);
+            }
+        });
         _dock = new DockController(host, _content, _atlas, new DockStore(AppPaths.ForCurrentUser().DockFile), log, ResizeForCount);
         _foreground = new ForegroundWatcher();
         _foreground.Changed += _ => { host.Post(UpdateSuspension); _dock?.RequestRefresh(); _menu?.RequestRefresh(); };
@@ -454,6 +481,8 @@ public sealed class GlassShellComponent(
         }
         _wallpaperTimer?.Dispose();
         _wallpaperTimer = null;
+        _tooltip?.Dispose();
+        _tooltip = null;
         _dock?.Dispose();
         _dock = null;
         _menu?.Dispose();

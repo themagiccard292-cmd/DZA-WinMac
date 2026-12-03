@@ -204,6 +204,16 @@ internal sealed partial class ShellApp
             _host.Post(() => { _widgets.Hide(); tcs11.SetResult(); });
             await tcs11.Task.ConfigureAwait(false);
             Add("widgets-closes", !_widgets.WindowVisible, "hidden again");
+            // Dock name label (tooltip) above an icon.
+            var tipShown = false;
+            var tcsT = new TaskCompletionSource();
+            _host.Post(() => { tipShown = _glass.TooltipProbe(true); tcsT.SetResult(); });
+            await tcsT.Task.ConfigureAwait(false);
+            await Task.Delay(600).ConfigureAwait(false);
+            Add("dock-tooltip", tipShown, $"label window visible={tipShown}");
+            var tcsT2 = new TaskCompletionSource();
+            _host.Post(() => { _glass.TooltipProbe(false); tcsT2.SetResult(); });
+            await tcsT2.Task.ConfigureAwait(false);
             // Settings: opened programmatically; each page is drawn and the controls registered.
             var tcs12 = new TaskCompletionSource();
             _host.Post(() => { Settings.Show(); tcs12.SetResult(); });

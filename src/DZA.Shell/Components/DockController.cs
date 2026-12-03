@@ -153,7 +153,7 @@ public sealed class DockController : IDisposable
         _content.SetItems([.. _entries.Select(e =>
         {
             var slot = _slots.TryGetValue(e.App.Id, out var s) && loaded.Contains(s) ? s : -1;
-            return new DockTileView(e.App.Id, e.Pinned, e.Running, e.Active, slot);
+            return new DockTileView(e.App.Id, e.Pinned, e.Running, e.Active, slot, e.App.Name);
         })]);
     }
 

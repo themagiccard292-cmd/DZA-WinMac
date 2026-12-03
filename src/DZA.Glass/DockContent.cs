@@ -4,7 +4,7 @@ using DZA.Core.Animation;
 namespace DZA.Glass;
 
 /// <summary>What the Dock draws for one tile. <see cref="Slot"/> is the icon atlas slot, or -1 while the icon is still loading.</summary>
-public sealed record DockTileView(string Id, bool Pinned, bool Running, bool Active, int Slot);
+public sealed record DockTileView(string Id, bool Pinned, bool Running, bool Active, int Slot, string Label = "");
 
 /// <summary>
 /// The Dock: a Liquid Glass shelf with real application icons, magnification (spring physics), running indicators,
@@ -14,6 +14,9 @@ public sealed record DockTileView(string Id, bool Pinned, bool Running, bool Act
 public sealed class DockContent : IGlassContent
 {
     private const double DragThreshold = 6;
+
+    // Proportions follow the macOS Tahoe Dock: icon, spacing between icons and the shelf padding (in dp).
+    private const double BaseIcon = 52, IconGap = 14, ShelfPad = 18, ShelfHeightFactor = 1.40, CornerFactor = 0.40;
 
     private readonly IconAtlas _atlas;
     private readonly float _scale;
@@ -32,6 +35,9 @@ public sealed class DockContent : IGlassContent
 
     // Hit-testing snapshot of the last drawn frame: item index, centre x, half size.
     private (int Item, double Cx, double Half)[] _hit = [];
+    private int _hoverItem = -1;
+    private float _hoverX;
+    private long _hoverTick;
     private double _hitTop;
     private double _hitBottom;
 
@@ -57,6 +63,9 @@ public sealed class DockContent : IGlassContent
     /// <summary>The user right-clicked an item.</summary>
     public event Action<int>? ContextMenuRequested;
 
+    /// <summary>The hovered icon changed or moved: its name (null = none), centre x and top y in window pixels. Raised on the render thread.</summary>
+    public event Action<string?, float, float>? HoverChanged;
+
     /// <summary>The user dropped an item at a new position: (item id, new index in the list).</summary>
     public event Action<string, int>? Reordered;
 
@@ -66,7 +75,7 @@ public sealed class DockContent : IGlassContent
 
     public static (int Width, int Height) RecommendedWindowSize(int itemCount, float dpiScale)
     {
-        var physics = new DockPhysics(Math.Max(1, itemCount), 52 * dpiScale, 11 * dpiScale, 15 * dpiScale);
+        var physics = new DockPhysics(Math.Max(1, itemCount), BaseIcon * dpiScale, IconGap * dpiScale, ShelfPad * dpiScale);
         var width = (int)(physics.BaseWidth * 1.55 + 120 * dpiScale);
         var height = (int)(210 * dpiScale);
         return (width, height);
@@ -220,8 +229,8 @@ public sealed class DockContent : IGlassContent
         {
             return 0;
         }
-        var pitch = (52 + 11) * _scale;
-        var left = _windowWidth / 2.0 - _physics.BaseWidth / 2 + 15 * _scale;
+        var pitch = (BaseIcon + IconGap) * _scale;
+        var left = _windowWidth / 2.0 - _physics.BaseWidth / 2 + ShelfPad * _scale;
         return Math.Clamp((int)Math.Floor((x - left) / pitch), 0, count - 1);
     }
 
@@ -237,7 +246,7 @@ public sealed class DockContent : IGlassContent
         var n = items.Length;
         if (_physics is null || _physicsCount != n)
         {
-            _physics = new DockPhysics(Math.Max(1, n), 52 * _scale, 11 * _scale, 15 * _scale);
+            _physics = new DockPhysics(Math.Max(1, n), BaseIcon * _scale, IconGap * _scale, ShelfPad * _scale);
             _physicsCount = n;
         }
         var physics = _physics;
@@ -257,8 +266,8 @@ public sealed class DockContent : IGlassContent
         _influence.Target = _inside ? 1 : 0;
         _influence.Step(dtSeconds, 180, 1.0);
 
-        var baseSize = 52 * _scale;
-        var panelHeight = baseSize * 1.34;
+        var baseSize = BaseIcon * _scale;
+        var panelHeight = baseSize * ShelfHeightFactor;
         var appear = Math.Clamp(_appear.Value, 0, 1.2);
         var margin = 26 * _scale;
         var rise = (1 - appear) * 22 * _scale;
@@ -268,9 +277,9 @@ public sealed class DockContent : IGlassContent
         var panelY = _windowHeight - margin - panelHeight + rise;
 
         c.Panel = new Vector4((float)panelX, (float)panelY, (float)panelWidth, (float)panelHeight);
-        c.CornerRadius = (float)(panelHeight * 0.42);
-        c.Dispersion = 0.14f;
-        c.Bezel = (float)(panelHeight * 0.34);
+        c.CornerRadius = (float)(panelHeight * CornerFactor);
+        c.Dispersion = 0.05f;
+        c.Bezel = (float)(panelHeight * 0.30);
         c.ShadowSize = 24 * _scale;
         c.Cursor = new Vector2(_pointerX, _pointerY);
         c.CursorInfluence = (float)Math.Clamp(_influence.Value, 0, 1);
@@ -316,9 +325,40 @@ public sealed class DockContent : IGlassContent
             hit[slot] = (item, cx, size / 2);
         }
         _hit = hit;
+        ReportHover(items, hit, tileBottom);
         _hitTop = panelY - 70 * _scale;       // magnified icons rise above the shelf
         _hitBottom = panelY + panelHeight;
 
         return moving || !_appear.IsSettled() || !_influence.IsSettled() || _inside || _dragItem >= 0;
+    }
+
+    private void ReportHover(DockTileView[] items, (int Item, double Cx, double Half)[] hit, double tileBottom)
+    {
+        var item = -1;
+        if (_inside && !_dragging && _pressItem < 0)
+        {
+            item = HitItem(_pointerX, _pointerY);
+        }
+        if (item < 0 || item >= items.Length)
+        {
+            if (_hoverItem != -1)
+            {
+                _hoverItem = -1;
+                HoverChanged?.Invoke(null, 0, 0);
+            }
+            return;
+        }
+        var entry = hit.FirstOrDefault(h => h.Item == item);
+        var cx = (float)entry.Cx;
+        var top = (float)(tileBottom - (entry.Half * 2));
+        var now = Environment.TickCount64;
+        var moved = Math.Abs(cx - _hoverX) > 3 * _scale && now - _hoverTick > 80;
+        if (item != _hoverItem || moved)
+        {
+            _hoverItem = item;
+            _hoverX = cx;
+            _hoverTick = now;
+            HoverChanged?.Invoke(items[item].Label, cx, top);
+        }
     }
 }

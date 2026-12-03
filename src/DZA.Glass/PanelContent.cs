@@ -53,6 +53,9 @@ public sealed class PanelContent : IGlassContent
     /// <summary>Multiplies the window's blur strength.</summary>
     public float BlurFactor { get; set; } = 1;
 
+    /// <summary>When true the window never takes the pointer (used for tooltips).</summary>
+    public bool ClickThrough { get; set; }
+
     public OverlayTexture? Overlay => _overlay;
     public IconAtlas? Atlas { get; }
 
@@ -81,6 +84,10 @@ public sealed class PanelContent : IGlassContent
 
     public bool HitTest(float x, float y)
     {
+        if (ClickThrough)
+        {
+            return false;
+        }
         var p = PanelRect;
         return x >= p.X && x <= p.X + p.Z && y >= p.Y && y <= p.Y + p.W;
     }

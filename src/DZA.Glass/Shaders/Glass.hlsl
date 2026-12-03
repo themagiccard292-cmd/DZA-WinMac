@@ -176,14 +176,14 @@ float4 glassPanel(float2 p)
         // Adaptive tint: darker backdrops get a lighter veil and vice versa so contrast stays readable.
         float luma = dot(col, float3(0.299, 0.587, 0.114));
         float3 tint = dark > 0.5 ? float3(0.05, 0.06, 0.09) : float3(1.0, 1.0, 1.0);
-        float tintAmt = (dark > 0.5 ? 0.26 : 0.16) * (1.5 - transparency * 0.5);
-        tintAmt += (dark > 0.5 ? 0.0 : 0.10) * saturate(0.4 - luma);
+        float tintAmt = (dark > 0.5 ? 0.22 : 0.09) * (1.5 - transparency * 0.5);
+        tintAmt += (dark > 0.5 ? 0.0 : 0.06) * saturate(0.4 - luma);
         col = lerp(col, tint, saturate(tintAmt));
     }
 
     // Vertical sheen across the pane.
     float vy = saturate((p.y - panel.y) / max(panel.w, 1.0));
-    col += (dark > 0.5 ? 0.035 : 0.065) * (1.0 - vy);
+    col += (dark > 0.5 ? 0.02 : 0.03) * (1.0 - vy);
 
     // Lighting: key light from the upper left, steered by the cursor; weaker bounce from the opposite side.
     float2 toCursor = cursor - panelCentre;
@@ -192,13 +192,13 @@ float4 glassPanel(float2 p)
     float rimMask = exp(-depthIn / max(bezel * 0.18, 1.0));
     float key = pow(saturate(dot(n, L)), 5.0) * rimMask;
     float bounce = pow(saturate(dot(n, -L)), 5.0) * rimMask * 0.55;
-    float fresnel = pow(1.0 - x, 3.0) * 0.10;
-    float edgeLine = smoothstep(1.6, 0.0, depthIn) * (dark > 0.5 ? 0.16 : 0.22);
-    col += key * 0.95 + bounce + fresnel + edgeLine;
+    float fresnel = pow(1.0 - x, 3.0) * 0.035;
+    float edgeLine = smoothstep(1.2, 0.0, depthIn) * (dark > 0.5 ? 0.14 : 0.26);
+    col += key * 0.30 + bounce * 0.5 + fresnel + edgeLine;
 
     // Cursor-following soft highlight inside the glass.
     float2 dc = p - cursor;
-    col += exp(-dot(dc, dc) / (2.0 * 70.0 * 70.0)) * cursorInfluence * (dark > 0.5 ? 0.07 : 0.10);
+    col += exp(-dot(dc, dc) / (2.0 * 70.0 * 70.0)) * cursorInfluence * (dark > 0.5 ? 0.04 : 0.05);
 
     col = saturate(col);
     float a = coverage * glassAlpha;
