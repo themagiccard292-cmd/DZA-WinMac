@@ -136,6 +136,7 @@ public sealed class GlassWindow : NativeWindow
             }
 
             _content.Atlas?.Flush(_device.Context);
+            _content.Overlay?.Flush(_device.Context);
 
             var c = new GlassConstants();
             var again = _content.Update(dt, time, ref c);
@@ -182,10 +183,12 @@ public sealed class GlassWindow : NativeWindow
             ctx.PSSetConstantBuffer(0, _pipeline.Constants);
             ctx.PSSetShaderResource(0, srv!);
             ctx.PSSetShaderResource(1, _content.Atlas?.View!);
+            ctx.PSSetShaderResource(2, _content.Overlay?.View!);
             ctx.PSSetSampler(0, _pipeline.Sampler);
             ctx.Draw(3, 0);
             ctx.PSSetShaderResource(0, null!);
             ctx.PSSetShaderResource(1, null!);
+            ctx.PSSetShaderResource(2, null!);
             _swapChain.Present(0, PresentFlags.None);
             return again;
         }
@@ -197,6 +200,14 @@ public sealed class GlassWindow : NativeWindow
         {
             case var m when m == PInvoke.WM_MOUSEACTIVATE:
                 return (LRESULT)(nint)PInvoke.MA_NOACTIVATE;   // never steal focus from the user's app
+
+            case var m when m == PInvoke.WM_NCHITTEST:
+            {
+                // Transparent parts of the window (shadow, space above the Dock) must not swallow clicks meant for other apps.
+                var sx = (short)(lParam.Value & 0xFFFF) - _options.X;
+                var sy = (short)((lParam.Value >> 16) & 0xFFFF) - _options.Y;
+                return _content.HitTest(sx, sy) ? (LRESULT)1 /* HTCLIENT */ : (LRESULT)(-1) /* HTTRANSPARENT */;
+            }
 
             case var m when m == PInvoke.WM_ERASEBKGND:
                 return (LRESULT)1;

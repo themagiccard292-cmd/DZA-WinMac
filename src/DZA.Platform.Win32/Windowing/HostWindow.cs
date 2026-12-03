@@ -203,7 +203,13 @@ public sealed unsafe class HostWindow : NativeWindow
     }
 
     /// <summary>Shows a native context menu at the cursor (used by the Dock). Blocks until the user picks or dismisses it.</summary>
-    public void ShowPopup(IReadOnlyList<TrayMenuItem> items)
+    public void ShowPopup(IReadOnlyList<TrayMenuItem> items) => ShowPopupCore(items, null, bottomAligned: true);
+
+    /// <summary>Shows a native menu with its top-left corner at the given screen position (used by the menu bar).</summary>
+    public void ShowPopupAt(IReadOnlyList<TrayMenuItem> items, int screenX, int screenY) =>
+        ShowPopupCore(items, (screenX, screenY), bottomAligned: false);
+
+    private void ShowPopupCore(IReadOnlyList<TrayMenuItem> items, (int X, int Y)? at, bool bottomAligned)
     {
         var menu = PInvoke.CreatePopupMenu();
         if (menu.IsNull)
@@ -229,11 +235,20 @@ public sealed unsafe class HostWindow : NativeWindow
                 }
             }
 
-            PInvoke.GetCursorPos(out var pt);
+            System.Drawing.Point pt;
+            if (at is { } fixedAt)
+            {
+                pt = new System.Drawing.Point(fixedAt.X, fixedAt.Y);
+            }
+            else
+            {
+                PInvoke.GetCursorPos(out pt);
+            }
             // Documented requirement: the owner window must be foreground or the menu will not dismiss on outside click.
             PInvoke.SetForegroundWindow(Handle);
             var selected = PInvoke.TrackPopupMenuEx(menu,
-                (uint)(TRACK_POPUP_MENU_FLAGS.TPM_RETURNCMD | TRACK_POPUP_MENU_FLAGS.TPM_RIGHTBUTTON | TRACK_POPUP_MENU_FLAGS.TPM_BOTTOMALIGN),
+                (uint)(TRACK_POPUP_MENU_FLAGS.TPM_RETURNCMD | TRACK_POPUP_MENU_FLAGS.TPM_RIGHTBUTTON |
+                    (bottomAligned ? TRACK_POPUP_MENU_FLAGS.TPM_BOTTOMALIGN : TRACK_POPUP_MENU_FLAGS.TPM_TOPALIGN)),
                 pt.X, pt.Y, Handle, null);
             PInvoke.PostMessage(Handle, PInvoke.WM_NULL, 0, 0);
 

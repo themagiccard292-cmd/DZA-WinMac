@@ -35,10 +35,14 @@ cbuffer GlassParams : register(b0)
     float  complexity;      // 0 = performance, 1 = standard, 2 = maximum
     float  dpiScale;
     float2 _pad;
+    float4 overlayRect;       // x, y, width, height of the premultiplied overlay texture (text, glyphs) in window pixels; width 0 = none
+    float4 highlights[4];     // x, y, width, height of hover / selection pills
+    float4 highlightStyle[4]; // x = corner radius, y = opacity (0 = off)
 };
 
 Texture2D    backdropTex  : register(t0);
 Texture2D    iconAtlas    : register(t1);   // 4 x 4 slots of 128 x 128 premultiplied icons (512 x 512)
+Texture2D    overlayTex   : register(t2);   // premultiplied BGRA UI text and glyphs, drawn 1:1 over everything
 SamplerState linearClamp  : register(s0);
 
 struct VSOut { float4 pos : SV_Position; };
@@ -290,6 +294,30 @@ float4 PSMain(VSOut input) : SV_Target
         float dotA = cover * (tileState[k].z > 0.5 ? 0.95 : 0.6);
         float4 dotPix = float4(dotCol * dotA, dotA);
         outc = dotPix + outc * (1.0 - dotPix.a);
+    }
+
+    // Hover / selection pills (white veil in dark mode, dark veil in light mode).
+    [unroll] for (int h = 0; h < 4; ++h)
+    {
+        float op = highlightStyle[h].y;
+        if (op < 0.002) continue;
+        float2 hs = highlights[h].zw * 0.5;
+        float hd = sdRoundRect(p, highlights[h].xy + hs, hs, highlightStyle[h].x);
+        float hc = saturate(0.5 - hd) * op;
+        float3 hcol = dark > 0.5 ? float3(1.0, 1.0, 1.0) : float3(0.0, 0.0, 0.0);
+        float hva = hc * (dark > 0.5 ? 0.20 : 0.12);
+        outc = float4(hcol * hva, hva) + outc * (1.0 - hva);
+    }
+
+    // UI text and glyphs rasterised on the CPU, composited 1:1 (no filtering, so text stays crisp).
+    if (overlayRect.z > 0.5)
+    {
+        int2 q = int2(floor(p - overlayRect.xy));
+        if (q.x >= 0 && q.y >= 0 && q.x < (int)overlayRect.z && q.y < (int)overlayRect.w)
+        {
+            float4 o = overlayTex.Load(int3(q, 0));
+            outc = o + outc * (1.0 - o.a);
+        }
     }
     return outc;
 }

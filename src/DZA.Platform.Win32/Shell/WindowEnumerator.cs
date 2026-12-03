@@ -167,6 +167,47 @@ public static unsafe class WindowEnumerator
         return n;
     }
 
+    private static IEnumerable<AppWindow> WindowsOf(string appId) =>
+        Snapshot().Where(w => string.Equals(DockApp.MakeId(w.ExePath), appId, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Minimises every window of the app ("Hide").</summary>
+    public static int Hide(string appId)
+    {
+        var n = 0;
+        foreach (var w in WindowsOf(appId))
+        {
+            PInvoke.ShowWindow(new HWND((void*)w.Handle), SHOW_WINDOW_CMD.SW_MINIMIZE);
+            n++;
+        }
+        return n;
+    }
+
+    /// <summary>Minimises the app's front window.</summary>
+    public static bool Minimize(string appId)
+    {
+        var w = WindowsOf(appId).FirstOrDefault();
+        return w is not null && PInvoke.ShowWindow(new HWND((void*)w.Handle), SHOW_WINDOW_CMD.SW_MINIMIZE);
+    }
+
+    /// <summary>Maximises the app's front window, or restores it when it already is maximised ("Zoom").</summary>
+    public static bool Zoom(string appId)
+    {
+        var w = WindowsOf(appId).FirstOrDefault();
+        if (w is null)
+        {
+            return false;
+        }
+        var hwnd = new HWND((void*)w.Handle);
+        return PInvoke.ShowWindow(hwnd, PInvoke.IsZoomed(hwnd) ? SHOW_WINDOW_CMD.SW_RESTORE : SHOW_WINDOW_CMD.SW_MAXIMIZE);
+    }
+
+    /// <summary>Asks the app's front window to close (WM_CLOSE), exactly like its close button.</summary>
+    public static bool CloseFrontWindow(string appId)
+    {
+        var w = WindowsOf(appId).FirstOrDefault();
+        return w is not null && PInvoke.PostMessage(new HWND((void*)w.Handle), PInvoke.WM_CLOSE, 0, 0);
+    }
+
     public static string FriendlyName(string exePath)
     {
         lock (NameCache)

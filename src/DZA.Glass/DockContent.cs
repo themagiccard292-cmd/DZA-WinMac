@@ -177,6 +177,25 @@ public sealed class DockContent : IGlassContent
         }
     }
 
+    public bool HitTest(float x, float y)
+    {
+        if (_dragging || _pressItem >= 0)
+        {
+            return true;
+        }
+        if (y < _hitTop || y > _hitBottom)
+        {
+            return false;
+        }
+        var hit = _hit;
+        if (hit.Length == 0)
+        {
+            return false;
+        }
+        var margin = 20 * _scale;
+        return x >= hit[0].Cx - hit[0].Half - margin && x <= hit[^1].Cx + hit[^1].Half + margin;
+    }
+
     private int HitItem(float x, float y)
     {
         var hit = _hit;

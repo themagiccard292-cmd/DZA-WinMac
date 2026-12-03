@@ -19,6 +19,7 @@ real hardware._
 | Velopack install -> signed auto-update -> commit (known-good = new version) | **pass** on CI VM |
 | Failing update (crashes at start-up) -> independent guard rolls back, settings kept, bad version remembered, Windows clean | **pass** on CI VM |
 | Real Dock (icons, running dots, pinning, drag-reorder, launch/activate/quit, context menu) | **written, compiles, 12 model tests pass on Linux**; on Windows only the smoke checks (icon extraction, entries, icons loaded) run in CI - behaviour with a real mouse is **NOT TESTED** |
+| Menu bar (logo menu with lock/sleep/restart/shut down, active app + Window menu, battery, search, Control Center, clock) with space reserved via the appbar API | **written and compiles**; CI smoke checks text rendering, bar visibility, work-area reservation and its restoration; looks and behaviour with a real mouse **NOT TESTED** |
 | Visual fidelity of the glass, dock feel | **NOT TESTED** (needs a human on a real display) |
 | Real GPU, multi-monitor, mixed DPI, full-screen games, sleep/wake, battery | **NOT TESTED** |
 | Update from the public releases repo | **NOT TESTED** - repo not created (awaiting approval) |
@@ -36,6 +37,9 @@ real hardware._
 
 ## Completed
 
+* Menu bar (2026-12-03, unverified on hardware): glass strip, real foreground app name, native drop-down menus, battery, clock, glyphs; the CPU text canvas
+  (`TextCanvas`) and the GPU overlay path are shared by every later surface (Spotlight, Control Center, settings).
+
 * Real Dock (2026-12-03, unverified on hardware): pinned + running apps, real shell icons in a GPU atlas, running indicators, active-app state,
   click to launch/activate, right-click menu (Open/Keep/Remove/Quit), drag to reorder, persisted in `dock.json`.
 
@@ -49,7 +53,7 @@ real hardware._
 
 ## In progress / next (only after the owners validate the first Windows build on a real PC)
 
-Top menu bar, wallpaper layer,
+ wallpaper layer,
 Liquid Glass settings app, Spotlight, Control Center, launcher, Mission Control, widgets. Visual fidelity work to Tahoe level
 (needs real-display feedback).
 

@@ -10,8 +10,14 @@ public struct TileArray
     private Vector4 _element0;
 }
 
+[InlineArray(4)]
+public struct HighlightArray
+{
+    private Vector4 _element0;
+}
+
 /// <summary>
-/// Mirrors the HLSL <c>GlassParams</c> constant buffer exactly (39 x float4 = 624 bytes). Fields are grouped
+/// Mirrors the HLSL <c>GlassParams</c> constant buffer exactly (48 x float4 = 768 bytes). Fields are grouped
 /// into 16-byte registers so there is no implicit HLSL packing to get wrong.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
@@ -40,8 +46,11 @@ public struct GlassConstants
     public float DpiScale;
     public float Pad1;
     public float Pad2;
+    public Vector4 OverlayRect;          // x, y, width, height of the overlay texture in window pixels (width 0 = none)
+    public HighlightArray Highlights;    // x, y, width, height of hover/selection pills in window pixels
+    public HighlightArray HighlightStyle; // x = corner radius, y = opacity (0 = off)
 
-    public const int SizeInBytes = 624;
+    public const int SizeInBytes = 768;
     public const int MaxTiles = 16;
 }
 

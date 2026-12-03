@@ -12,16 +12,22 @@ using DZA.Platform.Win32.Windowing;
 namespace DZA.Shell.Components;
 
 /// <summary>
-/// Phase-0 visual: one Liquid Glass Dock shelf at the bottom of the primary display. All windows are ours; no other
-/// window is touched. Created and destroyed on the UI thread whatever thread the controller runs on.
+/// The visible desktop layer on the primary display: the Liquid Glass Dock at the bottom and the menu bar at the top. All
+/// windows are ours; no other window is touched. Created and destroyed on the UI thread whatever thread the controller runs on.
 /// </summary>
-public sealed class GlassDemoComponent(
+public sealed class GlassShellComponent(
     HostWindow host, Func<AppConfig> config, IDiagnosticLog log) : IShellComponent, IDisposable
 {
     private GlassDevice? _device;
     private GlassPipeline? _pipeline;
     private GlassRenderer? _renderer;
-    private GlassWindow? _window;
+    private GlassWindow? _window;          // the Dock
+    private GlassWindow? _barWindow;       // the menu bar
+    private BarContent? _barContent;
+    private OverlayTexture? _barOverlay;
+    private MenuBarController? _menu;
+    private AppBarReservation? _appBar;
+    private (int X, int Y) _barOrigin;
     private DockContent? _content;
     private IconAtlas? _atlas;
     private DockController? _dock;
@@ -39,6 +45,15 @@ public sealed class GlassDemoComponent(
     public SamplerStatus? SamplerStatus => _sampler?.Status;
     public long FramesRendered => _renderer?.FramesRendered ?? 0;
     public (int X, int Y, int Width, int Height)? WindowBounds { get; private set; }
+    public Action? SearchRequested { get; set; }
+    public Action? ControlCenterRequested { get; set; }
+    public Action? ClockRequested { get; set; }
+    public string MenuBarSummary => _menu?.Summary ?? "off";
+    public int MenuBarPixels => _menu?.NonEmptyPixels ?? 0;
+    public bool MenuBarVisible => _barWindow?.IsVisible ?? false;
+    public bool MenuBarReservesSpace => _appBar?.IsActive ?? false;
+    public (int X, int Y, int Width, int Height)? MenuBarBounds { get; private set; }
+
     public int DockEntries => _dock?.EntryCount ?? 0;
     public int DockIconsLoaded => _dock?.IconsLoaded ?? 0;
     public int DockRunning => _dock?.RunningCount ?? 0;
@@ -64,7 +79,13 @@ public sealed class GlassDemoComponent(
             {
                 return;
             }
-            _window.Dark = IsDark(config());
+            var dark = IsDark(config());
+            _window.Dark = dark;
+            if (_barWindow is not null)
+            {
+                _barWindow.Dark = dark;
+            }
+            _menu?.Redraw();
             ApplyPlan();
             _renderer?.RequestFrame();
         });
@@ -105,6 +126,7 @@ public sealed class GlassDemoComponent(
         {
             // Hide our window from capture BEFORE the first frame is taken, so we never sample ourselves.
             _window.SetExcludeFromCapture(true);
+            _barWindow?.SetExcludeFromCapture(true);
             var monitor = MonitorEnumerator.Primary();
             if (monitor is not null)
             {
@@ -122,9 +144,16 @@ public sealed class GlassDemoComponent(
         if (!plan.ExcludeFromCapture)
         {
             _window.SetExcludeFromCapture(false);   // only after sampling has stopped
+            _barWindow?.SetExcludeFromCapture(false);
         }
-        _window.Complexity = ToComplexity(plan.Tier);
-        _window.Backdrop = ToBackdrop(plan.Backdrop);
+        foreach (var w in new[] { _window, _barWindow })
+        {
+            if (w is not null)
+            {
+                w.Complexity = ToComplexity(plan.Tier);
+                w.Backdrop = ToBackdrop(plan.Backdrop);
+            }
+        }
         if (_renderer is not null)
         {
             _renderer.FrameRateCap = plan.FrameRateCap;
@@ -162,12 +191,53 @@ public sealed class GlassDemoComponent(
         _renderer.Add(_window);
         ApplyPlan();   // starts the sampler (after the capture exclusion is in place) when the plan calls for it
         _window.Show();
+        CreateMenuBar(monitor, cfg, plan);
 
         _dock = new DockController(host, _content, _atlas, new DockStore(AppPaths.ForCurrentUser().DockFile), log, ResizeForCount);
         _foreground = new ForegroundWatcher();
-        _foreground.Changed += _ => { host.Post(UpdateSuspension); _dock?.RequestRefresh(); };
+        _foreground.Changed += _ => { host.Post(UpdateSuspension); _dock?.RequestRefresh(); _menu?.RequestRefresh(); };
         _foreground.Start();
         log.Info("glass", $"Glass dock shown on {_device.AdapterName} ({(_device.IsSoftware ? "software" : "hardware")}), {w}x{h}px at {scale:0.##}x.");
+    }
+
+    private void CreateMenuBar(MonitorDescriptor monitor, AppConfig cfg, RenderPlan plan)
+    {
+        var scale = (float)monitor.Scale;
+        var barHeight = (int)Math.Round(26 * scale);
+        var windowHeight = barHeight + (int)Math.Round(10 * scale);   // room for the soft shadow below the strip
+        var width = monitor.Bounds.Width;
+        var x = monitor.Bounds.Left;
+        var y = monitor.Bounds.Top;
+
+        _barOverlay = new OverlayTexture(_device!, width, barHeight);
+        _barContent = new BarContent(_barOverlay, width, barHeight, scale);
+        var options = new GlassWindowOptions(x, y, width, windowHeight,
+            monitor.Bounds.Left, monitor.Bounds.Top, monitor.Bounds.Width, monitor.Bounds.Height,
+            ToBackdrop(plan.Backdrop), ExcludeFromCapture: plan.ExcludeFromCapture,
+            (float)cfg.Glass.RefractionStrength * 0.6f, (float)cfg.Glass.BlurStrength, (float)cfg.Glass.Transparency,
+            ToComplexity(plan.Tier));
+        _barWindow = new GlassWindow(_device!, _pipeline!, _barContent, options, IsDark(cfg), log);
+        _renderer!.Add(_barWindow);
+
+        // Reserve the strip through the documented appbar API so maximised windows stop below the bar.
+        _appBar = new AppBarReservation();
+        var reserved = _appBar.Reserve(_barWindow.HandleValue, monitor.Bounds.Left, monitor.Bounds.Top, monitor.Bounds.Right, barHeight);
+        if (reserved is { } rect && rect.Top != y)
+        {
+            y = rect.Top;
+            options = options with { Y = y };
+            _barWindow.SetBounds(options);
+        }
+        _barOrigin = (x, y);
+        MenuBarBounds = (x, y, width, windowHeight);
+        _menu = new MenuBarController(host, _barContent, _barOverlay, () => IsDark(config()), scale, barHeight, () => _barOrigin, log)
+        {
+            SearchRequested = () => SearchRequested?.Invoke(),
+            ControlCenterRequested = () => ControlCenterRequested?.Invoke(),
+            ClockRequested = () => ClockRequested?.Invoke(),
+        };
+        _barWindow.Show();
+        log.Info("menubar", $"Menu bar shown ({width}x{barHeight}px at {scale:0.##}x); space reserved: {reserved is not null}.");
     }
 
     /// <summary>Re-sizes and re-centres the glass window when the number of Dock items changes. UI thread.</summary>
@@ -212,11 +282,13 @@ public sealed class GlassDemoComponent(
             // Full-screen game/video/presentation: get out of the way and stop all sampling.
             _sampler?.Stop();
             _window.Hide();
+            _barWindow?.Hide();
             log.Info("glass", "Full-screen app detected; dock hidden and sampling stopped.");
         }
         else
         {
             _window.Show();
+            _barWindow?.Show();
             _sampler?.Start();
             log.Info("glass", "Full-screen app gone; dock restored.");
         }
@@ -234,6 +306,10 @@ public sealed class GlassDemoComponent(
     {
         _dock?.Dispose();
         _dock = null;
+        _menu?.Dispose();
+        _menu = null;
+        _appBar?.Dispose();     // gives the reserved strip back to Windows first
+        _appBar = null;
         _foreground?.Dispose();
         _foreground = null;
         _sampler?.Stop();
@@ -242,10 +318,17 @@ public sealed class GlassDemoComponent(
             _window.Hide();
             _renderer?.Remove(_window);
         }
+        if (_barWindow is not null)
+        {
+            _barWindow.Hide();
+            _renderer?.Remove(_barWindow);
+        }
         _renderer?.SetSampler(null);
         _renderer?.Dispose();
         _sampler?.Dispose();
         _window?.Dispose();
+        _barWindow?.Dispose();
+        _barOverlay?.Dispose();
         _atlas?.Dispose();
         _pipeline?.Dispose();
         _device?.Dispose();
@@ -253,6 +336,10 @@ public sealed class GlassDemoComponent(
         _renderer = null;
         _sampler = null;
         _window = null;
+        _barWindow = null;
+        _barContent = null;
+        _barOverlay = null;
+        MenuBarBounds = null;
         _pipeline = null;
         _device = null;
         _content = null;

@@ -28,6 +28,7 @@ internal sealed partial class ShellApp
         var dir = _smokeDirectory!;
         Directory.CreateDirectory(dir);
         object? dock = null;
+        object? menubar = null;
 
         void Add(string name, bool ok, string detail)
         {
@@ -54,6 +55,7 @@ internal sealed partial class ShellApp
         var taskbar = new Win32TaskbarState();
         try
         {
+            var workBefore = DZA.Platform.Win32.Shell.AppBarReservation.WorkArea();
             var original = taskbar.GetState();
             Add("original-taskbar-state", true, $"0x{original:X}");
             await Handshake("baseline").ConfigureAwait(false);
@@ -83,6 +85,33 @@ internal sealed partial class ShellApp
             }
             Add("dock-entries", _glass.DockEntries >= 1, $"entries={_glass.DockEntries} running={_glass.DockRunning} icons-loaded={_glass.DockIconsLoaded}");
             Add("dock-icons-loaded", _glass.DockIconsLoaded >= 1, $"icons-loaded={_glass.DockIconsLoaded} of {_glass.DockEntries}");
+            // Menu bar: real text rasterised by GDI, composited on the GPU, with space reserved through the appbar API.
+            using (var probe = new DZA.Platform.Win32.Rendering.TextCanvas(200, 40))
+            {
+                probe.DrawText("Hello 12:34", "Segoe UI", 13, 400, 4, 4, 0xFFFFFF);
+                var lit = 0;
+                for (var i = 3; i < probe.Pixels.Length; i += 4)
+                {
+                    if (probe.Pixels[i] != 0)
+                    {
+                        lit++;
+                    }
+                }
+                Add("text-rasterizer", lit > 40, $"{lit} pixels lit for a sample string");
+            }
+            for (var i = 0; i < 20 && _glass.MenuBarPixels == 0; i++)
+            {
+                await Task.Delay(250).ConfigureAwait(false);
+            }
+            Add("menubar-visible", _glass.MenuBarVisible, $"bounds={_glass.MenuBarBounds}");
+            Add("menubar-text", _glass.MenuBarPixels > 200, $"{_glass.MenuBarPixels} text pixels; {_glass.MenuBarSummary}");
+            var workNow = DZA.Platform.Win32.Shell.AppBarReservation.WorkArea();
+            Add("menubar-reserves-space", _glass.MenuBarReservesSpace && workNow.Top > workBefore.Top,
+                $"work area top {workBefore.Top} -> {workNow.Top} (reserved={_glass.MenuBarReservesSpace})");
+            if (_glass.MenuBarBounds is { } mb)
+            {
+                menubar = new { mb.X, mb.Y, mb.Width, mb.Height };
+            }
             var runningNow = DZA.Platform.Win32.Shell.WindowEnumerator.RunningApps();
             Add("running-apps-snapshot", true, $"{runningNow.Count} apps with windows: {string.Join(", ", runningNow.Select(a => a.Name).Take(6))}");
             var hidden = (taskbar.GetState() & 1) != 0;
@@ -92,11 +121,14 @@ internal sealed partial class ShellApp
                 dock = new { b.X, b.Y, b.Width, b.Height };
             }
             File.WriteAllText(Path.Combine(dir, "dock-rect.json"), JsonSerializer.Serialize(dock ?? new { }, SmokeJson));
+            File.WriteAllText(Path.Combine(dir, "menubar-rect.json"), JsonSerializer.Serialize(menubar ?? new { }, SmokeJson));
             await Handshake("compat").ConfigureAwait(false);
 
             await _controller.DisableAsync().ConfigureAwait(false);
             await Task.Delay(500).ConfigureAwait(false);
             Add("disable-restores-taskbar", taskbar.GetState() == original && JournalClean(), $"state=0x{taskbar.GetState():X} (original 0x{original:X}), journal-clean={JournalClean()}");
+            var workAfter = DZA.Platform.Win32.Shell.AppBarReservation.WorkArea();
+            Add("disable-restores-workarea", workAfter == workBefore, $"work area {workBefore} -> {workAfter}");
 
             // ---- Maximum Fidelity (desktop sampling, with consent) -------------------------------------------
             _config = _config with { Glass = _config.Glass with { Mode = RenderingMode.MaximumFidelity, DesktopSampling = true } };

@@ -17,6 +17,12 @@ public interface IGlassContent
     /// <summary>Optional icon atlas bound for the shader (Dock). Null when the content draws no icons.</summary>
     IconAtlas? Atlas => null;
 
+    /// <summary>Optional text/glyph overlay bound for the shader (menu bar, Spotlight, ...).</summary>
+    OverlayTexture? Overlay => null;
+
+    /// <summary>False for window areas that must let clicks fall through to what is underneath (UI thread).</summary>
+    bool HitTest(float x, float y) => true;
+
     /// <summary>Mouse button pressed over the window (UI thread).</summary>
     void PointerDown(float x, float y, PointerButton button)
     {

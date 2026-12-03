@@ -26,7 +26,7 @@ internal sealed partial class ShellApp : IDisposable
     private readonly HostWindow _host = new();
     private readonly bool _safeMode;
     private readonly WatchdogComponent _watchdog;
-    private readonly GlassDemoComponent _glass;
+    private readonly GlassShellComponent _glass;
     private readonly ShellController _controller;
     private readonly UpdateService _updates;
     private readonly bool _canSaveConfig;
@@ -56,7 +56,7 @@ internal sealed partial class ShellApp : IDisposable
         }
 
         _watchdog = new WatchdogComponent(_config.Shortcuts.EmergencyRestore, () => _host.Post(OnEmergency), log);
-        _glass = new GlassDemoComponent(_host, () => _config, log);
+        _glass = new GlassShellComponent(_host, () => _config, log);
         var taskbar = new TaskbarComponent(() => _config.Taskbar.Mode, _journal,
             new TaskbarAutoHideChange(new Win32TaskbarState()), log, () => _watchdog.IsArmed);
         // Order: watchdog first (precondition), dock visible, taskbar hidden last. Disabled in reverse.
