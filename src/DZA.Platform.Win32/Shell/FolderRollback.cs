@@ -62,18 +62,27 @@ public static class FolderRollback
         }
     }
 
-    /// <summary>Starts the restored version (this process or the one that called it is not part of the installed folder).</summary>
-    public static bool StartRestored(string installRoot, string argument)
+    /// <summary>Starts the restored version and reports what happened to it in the first seconds (for the log).</summary>
+    public static string StartRestored(string installRoot, string argument)
     {
         try
         {
             var exe = Path.Combine(installRoot, "current", MainExe);
-            Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)!, ArgumentList = { argument } })?.Dispose();
-            return true;
+            using var p = Process.Start(new ProcessStartInfo(exe)
+            {
+                UseShellExecute = false,
+                WorkingDirectory = Path.GetDirectoryName(exe)!,
+                ArgumentList = { argument },
+            });
+            if (p is null)
+            {
+                return "could not be started";
+            }
+            return p.WaitForExit(4000) ? $"started (pid {p.Id}) but exited within 4 s with code {p.ExitCode}" : $"started (pid {p.Id}) and still running";
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            return false;
+            return "could not be started: " + ex.Message;
         }
     }
 

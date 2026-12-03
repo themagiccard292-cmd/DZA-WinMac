@@ -258,7 +258,7 @@ internal static class Program
                 return 2;
             }
             var started = FolderRollback.StartRestored(installRoot, "--rolled-back");
-            log.Info("guard", $"Previous version {known.Version} restored; restart {(started ? "requested" : "FAILED (it will start next time the user opens it)")}.");
+            log.Info("guard", $"Previous version {known.Version} restored; it {started}.");
             return 0;
         }
 

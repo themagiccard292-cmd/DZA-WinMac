@@ -28,7 +28,14 @@ $v1 = '0.9.0-dev.1'; $v2 = '0.9.0-dev.2'
 function KillAll { Get-Process DZAWinMac, dza-recover, Update, DZAWinMac-developer-Setup -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }
 function Wipe { KillAll; Remove-Item $install, $data -Recurse -Force -ErrorAction SilentlyContinue }
 function AppLog { $f = Join-Path $data 'logs\app.log'; if (Test-Path $f) { Get-Content $f -Raw } else { '' } }
-function Tx { $f = Join-Path $data 'state\update-transaction.json'; if (Test-Path $f) { Get-Content $f -Raw | ConvertFrom-Json } else { $null } }
+$txNames = @('Staged', 'Applying', 'Committed', 'RollingBack', 'RolledBack', 'RollbackFailed')
+function Tx {
+    $f = Join-Path $data 'state\update-transaction.json'
+    if (-not (Test-Path $f)) { return $null }
+    $t = Get-Content $f -Raw | ConvertFrom-Json
+    $t.State = $txNames[[int]$t.State]
+    $t
+}
 function Dump($label) {
     Write-Host "::group::DIAG $label"
     Write-Host "--- install dir"; Get-ChildItem $install -ErrorAction SilentlyContinue | ForEach-Object { Write-Host (" {0}  {1}" -f $_.Name, $_.Length) }
@@ -37,6 +44,13 @@ function Dump($label) {
     Write-Host "--- processes"; Get-Process DZAWinMac, dza-recover, Update -ErrorAction SilentlyContinue | ForEach-Object { Write-Host (" {0} {1}" -f $_.Name, $_.Id) }
     Get-ChildItem (Join-Path $data 'logs') -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- log $($_.Name)"; Get-Content $_.FullName -Tail 60 }
     Get-ChildItem (Join-Path $data 'state\*.json') -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_.FullName -Raw }
+    Write-Host "--- current folder: $((Get-ChildItem (Join-Path $install 'current') -ErrorAction SilentlyContinue | Measure-Object).Count) entries; sq.version:"
+    Get-Content (Join-Path $install 'current\sq.version') -TotalCount 6 -ErrorAction SilentlyContinue
+    Write-Host '--- try starting the installed app by hand'
+    $env:DZA_ALLOW_TEST_HOOKS = '1'
+    $pp = Start-Process (Join-Path $install 'current\DZAWinMac.exe') -PassThru -ErrorAction SilentlyContinue
+    if ($pp) { Start-Sleep 5; Write-Host ("exited={0} code={1}" -f $pp.HasExited, $(if ($pp.HasExited) { $pp.ExitCode } else { '-' })) }
+    Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = '.NET Runtime', 'Application Error' } -MaxEvents 3 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.Message }
     Write-Host '::endgroup::'
 }
 function X { param($exe, [string[]]$a) & $exe @a; if ($LASTEXITCODE -ne 0) { throw "$exe $($a -join ' ') failed ($LASTEXITCODE)" } }
@@ -103,7 +117,7 @@ try {
     InstallV1AndStart $feedB
     $logV1 = WaitFor { (AppLog) -match [regex]::Escape("$v1 starting") } 60
     Result 'B-installed-v1' ($(if ($logV1) { 'PASS' } else { 'FAIL' })) 'v1 running before the update'
-    $began = WaitFor { (Tx).State -eq 'Applying' } 90
+    $began = WaitFor { (Tx).State -in @('Applying','RollingBack','RolledBack') } 90
     Result 'B-update-began' ($(if ($began) { 'PASS' } else { 'FAIL' })) ("transaction recorded before apply: $began")
     if (-not $began) { Dump 'B (update never began)' }
     $rolled = WaitFor { (Tx).State -eq 'RolledBack' } 240
