@@ -24,7 +24,10 @@ internal static class Program
             Environment.FailFast("Injected start-up crash (rollback test).");
         }
 
+        // SetAutoApplyOnStartup(false): Velopack would otherwise silently re-apply any downloaded package at start-up, which
+        // would roll a rolled-back installation FORWARD to the broken version again. Applying is always our explicit decision.
         VelopackApp.Build()
+            .SetAutoApplyOnStartup(false)
             .OnBeforeUpdateFastCallback(_ => RestoreEverythingQuietly())
             .OnBeforeUninstallFastCallback(_ => RestoreEverythingQuietly())
             .Run();

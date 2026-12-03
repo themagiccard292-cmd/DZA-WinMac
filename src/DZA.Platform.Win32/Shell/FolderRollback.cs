@@ -39,6 +39,7 @@ public static class FolderRollback
                 throw new IOException("The restored folder does not contain the main program.");
             }
             TryDelete(aside);
+            DeleteDownloadedPackages(installRoot);
             return new(true, "Previous version restored.");
         }
         catch (Exception ex)
@@ -83,6 +84,29 @@ public static class FolderRollback
         catch (Exception ex)
         {
             return "could not be started: " + ex.Message;
+        }
+    }
+
+    /// <summary>
+    /// Removes downloaded update packages so nothing can re-apply the failed version. The next update check downloads a fresh
+    /// package (and skips versions recorded as bad).
+    /// </summary>
+    private static void DeleteDownloadedPackages(string installRoot)
+    {
+        try
+        {
+            var packages = Path.Combine(installRoot, "packages");
+            if (Directory.Exists(packages))
+            {
+                foreach (var f in Directory.GetFiles(packages, "*.nupkg"))
+                {
+                    File.Delete(f);
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // best effort; start-up auto-apply is disabled anyway
         }
     }
 
