@@ -30,12 +30,15 @@ cbuffer GlassParams : register(b0)
     float  bezel;           // width of the refracting rim in pixels
     float  shadowSize;      // shadow blur radius in pixels
     float  transparency;    // 0..1.5 scales how see-through the glass is
-    float4 tiles[8];        // x = centre x, y = centre y, z = half size, w = hover amount 0..1
+    float4 tiles[16];       // x = centre x, y = centre y, z = half size, w = hover amount 0..1
+    float4 tileState[16];   // x = has icon, y = running, z = active, w = icon atlas slot
     float  complexity;      // 0 = performance, 1 = standard, 2 = maximum
-    float3 _pad;
+    float  dpiScale;
+    float2 _pad;
 };
 
 Texture2D    backdropTex  : register(t0);
+Texture2D    iconAtlas    : register(t1);   // 4 x 4 slots of 128 x 128 premultiplied icons (512 x 512)
 SamplerState linearClamp  : register(s0);
 
 struct VSOut { float4 pos : SV_Position; };
@@ -200,6 +203,37 @@ float4 glassPanel(float2 p)
 }
 
 // A nested glass tile (for example a Dock icon). Returns premultiplied colour; alpha is coverage.
+// A real application icon from the atlas, drawn with a soft contact shadow. Premultiplied output.
+float4 iconTile(float2 p, float4 T, float4 S)
+{
+    float r = T.z * 0.235;
+    float dt = sdRoundRect(p, T.xy, T.zz, r);
+    float shadow = exp(-max(dt, 0.0) / 5.0) * 0.18;
+    if (dt > 8.0)
+    {
+        return 0.0;
+    }
+    float2 local = (p - (T.xy - T.zz)) / (2.0 * T.z);
+    float4 icon = 0.0;
+    if (local.x >= 0.0 && local.x <= 1.0 && local.y >= 0.0 && local.y <= 1.0)
+    {
+        float slot = S.w;
+        float2 cell = float2(fmod(slot, 4.0), floor(slot / 4.0));
+        float2 lo = cell / 4.0 + 0.5 / 512.0;
+        float2 hi = (cell + 1.0) / 4.0 - 0.5 / 512.0;
+        float d = 0.25 / (2.0 * T.z) / 4.0;   // quarter of a destination pixel, in atlas uv: 2x2 supersampling when shrinking
+        float2 uv = (cell + local) / 4.0;
+        icon  = iconAtlas.SampleLevel(linearClamp, clamp(uv + float2(-d, -d), lo, hi), 0);
+        icon += iconAtlas.SampleLevel(linearClamp, clamp(uv + float2( d, -d), lo, hi), 0);
+        icon += iconAtlas.SampleLevel(linearClamp, clamp(uv + float2(-d,  d), lo, hi), 0);
+        icon += iconAtlas.SampleLevel(linearClamp, clamp(uv + float2( d,  d), lo, hi), 0);
+        icon *= 0.25;
+        icon.rgb += T.w * 0.04 * icon.a;       // a touch brighter while hovered
+    }
+    float a = saturate(icon.a + shadow * (1.0 - icon.a));
+    return float4(icon.rgb, a);
+}
+
 float4 glassTile(float2 p, float4 T, int index, float2 L)
 {
     float r = T.z * 0.235;
@@ -236,11 +270,26 @@ float4 PSMain(VSOut input) : SV_Target
 
     // Tiles are composited with the standard premultiplied "over" operator, independent of the panel,
     // so magnified tiles may rise above the glass shelf without being clipped.
-    [loop] for (int t = 0; t < 8; ++t)
+    [loop] for (int t = 0; t < 16; ++t)
     {
         if (t >= (int)tileCount) break;
-        float4 tile = glassTile(p, tiles[t], t, L);
+        float4 tile = tileState[t].x > 0.5 ? iconTile(p, tiles[t], tileState[t]) : glassTile(p, tiles[t], t, L);
         outc = tile + outc * (1.0 - tile.a);
+    }
+
+    // Running-application indicators: a small dot under the tile (larger and brighter for the active application).
+    [loop] for (int k = 0; k < 16; ++k)
+    {
+        if (k >= (int)tileCount) break;
+        if (tileState[k].y < 0.5) continue;
+        float rad = (tileState[k].z > 0.5 ? 2.5 : 1.9) * dpiScale;
+        float2 centre = float2(tiles[k].x, tiles[k].y + tiles[k].z + 6.0 * dpiScale);
+        float cd = length(p - centre) - rad;
+        float cover = saturate(0.5 - cd);
+        float3 dotCol = dark > 0.5 ? float3(1.0, 1.0, 1.0) : float3(0.12, 0.12, 0.14);
+        float dotA = cover * (tileState[k].z > 0.5 ? 0.95 : 0.6);
+        float4 dotPix = float4(dotCol * dotA, dotA);
+        outc = dotPix + outc * (1.0 - dotPix.a);
     }
     return outc;
 }

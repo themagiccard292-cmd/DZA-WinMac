@@ -8,7 +8,7 @@ real hardware._
 
 | Item | Status |
 |---|---|
-| Linux build + 166 unit tests (config, journal, update trust, key policy, rollback and guard logic, render plan) | **pass** (CI, every push) |
+| Linux build + 178 unit tests (config, journal, update trust, key policy, rollback and guard logic, render plan) | **pass** (CI, every push) |
 | Windows build, warnings-as-errors, dependency vulnerability scan | **pass** on CI VM |
 | HLSL compile with `fxc` + runtime shader compile + Direct3D 11 init | **pass** on CI VM (software renderer) |
 | App start, tray, glass dock window visible, frames rendered | **pass** on CI VM; dock detected in a screenshot |
@@ -18,6 +18,7 @@ real hardware._
 | Desktop sampling (Maximum Fidelity) + capture exclusion | **pass** on CI VM (sampler running; dock absent from screenshot, present in Compatibility). Real GPU not tested |
 | Velopack install -> signed auto-update -> commit (known-good = new version) | **pass** on CI VM |
 | Failing update (crashes at start-up) -> independent guard rolls back, settings kept, bad version remembered, Windows clean | **pass** on CI VM |
+| Real Dock (icons, running dots, pinning, drag-reorder, launch/activate/quit, context menu) | **written, compiles, 12 model tests pass on Linux**; on Windows only the smoke checks (icon extraction, entries, icons loaded) run in CI - behaviour with a real mouse is **NOT TESTED** |
 | Visual fidelity of the glass, dock feel | **NOT TESTED** (needs a human on a real display) |
 | Real GPU, multi-monitor, mixed DPI, full-screen games, sleep/wake, battery | **NOT TESTED** |
 | Update from the public releases repo | **NOT TESTED** - repo not created (awaiting approval) |
@@ -35,6 +36,9 @@ real hardware._
 
 ## Completed
 
+* Real Dock (2026-12-03, unverified on hardware): pinned + running apps, real shell icons in a GPU atlas, running indicators, active-app state,
+  click to launch/activate, right-click menu (Open/Keep/Remove/Quit), drag to reorder, persisted in `dock.json`.
+
 * Platform-neutral core: config, logging, atomic IO, change journal, recovery, lifecycle, taskbar change, spring/dock physics.
 * Update trust: ECDSA-signed manifests, typed production/development keys, rotation, revocation, channel and downgrade rules,
   tamper rejection (tests), key tool (`dza-tools`); docs `KEY-MANAGEMENT.md`.
@@ -45,9 +49,9 @@ real hardware._
 
 ## In progress / next (only after the owners validate the first Windows build on a real PC)
 
-Real Dock (app icons, launching, running indicators, pinning, drag-and-drop), active-window detection, top menu bar, wallpaper layer,
+Top menu bar, wallpaper layer,
 Liquid Glass settings app, Spotlight, Control Center, launcher, Mission Control, widgets. Visual fidelity work to Tahoe level
-(needs real-display feedback). The current dock is still a demo with placeholder tiles.
+(needs real-display feedback).
 
 ## Known risks
 

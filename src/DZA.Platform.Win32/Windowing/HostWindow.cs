@@ -199,7 +199,12 @@ public sealed unsafe class HostWindow : NativeWindow
         {
             return;
         }
-        var items = _menuProvider();
+        ShowPopup(_menuProvider());
+    }
+
+    /// <summary>Shows a native context menu at the cursor (used by the Dock). Blocks until the user picks or dismisses it.</summary>
+    public void ShowPopup(IReadOnlyList<TrayMenuItem> items)
+    {
         var menu = PInvoke.CreatePopupMenu();
         if (menu.IsNull)
         {

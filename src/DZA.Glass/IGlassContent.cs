@@ -13,4 +13,23 @@ public interface IGlassContent
     void PointerMoved(float x, float y);
 
     void PointerLeft();
+
+    /// <summary>Optional icon atlas bound for the shader (Dock). Null when the content draws no icons.</summary>
+    IconAtlas? Atlas => null;
+
+    /// <summary>Mouse button pressed over the window (UI thread).</summary>
+    void PointerDown(float x, float y, PointerButton button)
+    {
+    }
+
+    /// <summary>Mouse button released (UI thread). Called for the window that captured the press even if the pointer left it.</summary>
+    void PointerUp(float x, float y, PointerButton button)
+    {
+    }
+}
+
+public enum PointerButton
+{
+    Left,
+    Right,
 }

@@ -16,6 +16,7 @@ public sealed class AppPaths
 
     public string Root { get; }
     public string ConfigFile => Path.Combine(Root, "config.json");
+    public string DockFile => Path.Combine(Root, "dock.json");
     public string ConfigBackupDirectory => Path.Combine(Root, "config-backups");
     public string LogDirectory => Path.Combine(Root, "logs");
     public string JournalFile => Path.Combine(Root, "state", "change-journal.json");

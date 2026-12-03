@@ -1,4 +1,6 @@
 using DZA.Core.Configuration;
+using DZA.Core.Dock;
+using DZA.Core.Paths;
 using DZA.Core.Lifecycle;
 using DZA.Core.Rendering;
 using DZA.Core.Logging;
@@ -20,12 +22,16 @@ public sealed class GlassDemoComponent(
     private GlassPipeline? _pipeline;
     private GlassRenderer? _renderer;
     private GlassWindow? _window;
-    private DockDemoContent? _content;
+    private DockContent? _content;
+    private IconAtlas? _atlas;
+    private DockController? _dock;
+    private GlassWindowOptions? _options;
+    private MonitorDescriptor? _monitor;
     private DesktopSampler? _sampler;
     private ForegroundWatcher? _foreground;
     private bool _suspended;
 
-    public string Name => "Glass Dock (demo)";
+    public string Name => "Glass Dock";
     public bool IsCritical => true;
 
     public string AdapterName => _device?.AdapterName ?? "n/a";
@@ -33,6 +39,9 @@ public sealed class GlassDemoComponent(
     public SamplerStatus? SamplerStatus => _sampler?.Status;
     public long FramesRendered => _renderer?.FramesRendered ?? 0;
     public (int X, int Y, int Width, int Height)? WindowBounds { get; private set; }
+    public int DockEntries => _dock?.EntryCount ?? 0;
+    public int DockIconsLoaded => _dock?.IconsLoaded ?? 0;
+    public int DockRunning => _dock?.RunningCount ?? 0;
     public bool IsWindowVisible => _window?.IsVisible ?? false;
 
     public Task EnableAsync(CancellationToken cancellationToken) => OnUi(CreateAll);
@@ -132,11 +141,13 @@ public sealed class GlassDemoComponent(
         _renderer = new GlassRenderer(log);
 
         var scale = (float)monitor.Scale;
-        var (w, h) = DockDemoContent.RecommendedWindowSize(scale);
+        _monitor = monitor;
+        var (w, h) = DockContent.RecommendedWindowSize(8, scale);
         var margin = (int)(10 * scale);
         var x = monitor.Bounds.Left + ((monitor.Bounds.Width - w) / 2);
         var y = monitor.Bounds.Bottom - h - margin;
-        _content = new DockDemoContent(w, h, scale);
+        _atlas = new IconAtlas(_device);
+        _content = new DockContent(_atlas, w, h, scale);
 
         var plan = RenderPlan.Resolve(cfg.Glass, EffectiveSoftware);
         var options = new GlassWindowOptions(x, y, w, h,
@@ -145,16 +156,36 @@ public sealed class GlassDemoComponent(
             (float)cfg.Glass.RefractionStrength, (float)cfg.Glass.BlurStrength, (float)cfg.Glass.Transparency,
             ToComplexity(plan.Tier));
 
+        _options = options;
         WindowBounds = (x, y, w, h);
         _window = new GlassWindow(_device, _pipeline, _content, options, IsDark(cfg), log);
         _renderer.Add(_window);
         ApplyPlan();   // starts the sampler (after the capture exclusion is in place) when the plan calls for it
         _window.Show();
 
+        _dock = new DockController(host, _content, _atlas, new DockStore(AppPaths.ForCurrentUser().DockFile), log, ResizeForCount);
         _foreground = new ForegroundWatcher();
-        _foreground.Changed += _ => host.Post(UpdateSuspension);
+        _foreground.Changed += _ => { host.Post(UpdateSuspension); _dock?.RequestRefresh(); };
         _foreground.Start();
         log.Info("glass", $"Glass dock shown on {_device.AdapterName} ({(_device.IsSoftware ? "software" : "hardware")}), {w}x{h}px at {scale:0.##}x.");
+    }
+
+    /// <summary>Re-sizes and re-centres the glass window when the number of Dock items changes. UI thread.</summary>
+    private void ResizeForCount(int count)
+    {
+        if (_window is null || _content is null || _options is null || _monitor is null)
+        {
+            return;
+        }
+        var scale = (float)_monitor.Scale;
+        var (w, h) = DockContent.RecommendedWindowSize(Math.Max(count, 1), scale);
+        w = Math.Min(w, _monitor.Bounds.Width);
+        var x = _monitor.Bounds.Left + ((_monitor.Bounds.Width - w) / 2);
+        var y = _monitor.Bounds.Bottom - h - (int)(10 * scale);
+        _options = _options with { X = x, Y = y, Width = w, Height = h };
+        _content.SetWindowSize(w, h);
+        WindowBounds = (x, y, w, h);
+        _window.SetBounds(_options);
     }
 
     private void StartSampler(nint monitor)
@@ -201,6 +232,8 @@ public sealed class GlassDemoComponent(
 
     private void DestroyAll()
     {
+        _dock?.Dispose();
+        _dock = null;
         _foreground?.Dispose();
         _foreground = null;
         _sampler?.Stop();
@@ -213,8 +246,10 @@ public sealed class GlassDemoComponent(
         _renderer?.Dispose();
         _sampler?.Dispose();
         _window?.Dispose();
+        _atlas?.Dispose();
         _pipeline?.Dispose();
         _device?.Dispose();
+        _atlas = null;
         _renderer = null;
         _sampler = null;
         _window = null;

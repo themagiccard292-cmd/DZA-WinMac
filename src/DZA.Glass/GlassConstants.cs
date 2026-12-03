@@ -4,14 +4,14 @@ using System.Runtime.InteropServices;
 
 namespace DZA.Glass;
 
-[InlineArray(8)]
+[InlineArray(16)]
 public struct TileArray
 {
     private Vector4 _element0;
 }
 
 /// <summary>
-/// Mirrors the HLSL <c>GlassParams</c> constant buffer exactly (15 x float4 = 240 bytes). Fields are grouped
+/// Mirrors the HLSL <c>GlassParams</c> constant buffer exactly (39 x float4 = 624 bytes). Fields are grouped
 /// into 16-byte registers so there is no implicit HLSL packing to get wrong.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
@@ -35,12 +35,14 @@ public struct GlassConstants
     public float ShadowSize;
     public float Transparency;
     public TileArray Tiles;              // x = cx, y = cy, z = half size, w = hover
+    public TileArray TileState;          // x = has icon, y = running, z = active, w = icon atlas slot
     public float Complexity;             // 0 = Performance, 1 = Standard, 2 = Maximum (see GlassComplexity)
-    public float Pad0;
+    public float DpiScale;
     public float Pad1;
     public float Pad2;
 
-    public const int SizeInBytes = 240;
+    public const int SizeInBytes = 624;
+    public const int MaxTiles = 16;
 }
 
 /// <summary>Shader cost tier. Performance: one backdrop tap, no dispersion; Standard: full look; Maximum adds reflections.</summary>

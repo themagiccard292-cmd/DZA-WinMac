@@ -135,6 +135,8 @@ public sealed class GlassWindow : NativeWindow
                 return false;
             }
 
+            _content.Atlas?.Flush(_device.Context);
+
             var c = new GlassConstants();
             var again = _content.Update(dt, time, ref c);
 
@@ -179,9 +181,11 @@ public sealed class GlassWindow : NativeWindow
             ctx.PSSetShader(_pipeline.PixelShader);
             ctx.PSSetConstantBuffer(0, _pipeline.Constants);
             ctx.PSSetShaderResource(0, srv!);
+            ctx.PSSetShaderResource(1, _content.Atlas?.View!);
             ctx.PSSetSampler(0, _pipeline.Sampler);
             ctx.Draw(3, 0);
             ctx.PSSetShaderResource(0, null!);
+            ctx.PSSetShaderResource(1, null!);
             _swapChain.Present(0, PresentFlags.None);
             return again;
         }
@@ -210,6 +214,22 @@ public sealed class GlassWindow : NativeWindow
                 }
                 _content.PointerMoved((short)(lParam.Value & 0xFFFF), (short)((lParam.Value >> 16) & 0xFFFF));
                 FrameRequested?.Invoke();
+                return (LRESULT)0;
+
+            case var m when m == PInvoke.WM_LBUTTONDOWN:
+                PInvoke.SetCapture(hwnd);   // keep receiving the drag even if the pointer leaves the window
+                _content.PointerDown((short)(lParam.Value & 0xFFFF), (short)((lParam.Value >> 16) & 0xFFFF), PointerButton.Left);
+                FrameRequested?.Invoke();
+                return (LRESULT)0;
+
+            case var m when m == PInvoke.WM_LBUTTONUP:
+                PInvoke.ReleaseCapture();
+                _content.PointerUp((short)(lParam.Value & 0xFFFF), (short)((lParam.Value >> 16) & 0xFFFF), PointerButton.Left);
+                FrameRequested?.Invoke();
+                return (LRESULT)0;
+
+            case var m when m == PInvoke.WM_RBUTTONUP:
+                _content.PointerUp((short)(lParam.Value & 0xFFFF), (short)((lParam.Value >> 16) & 0xFFFF), PointerButton.Right);
                 return (LRESULT)0;
 
             case var m when m == PInvoke.WM_MOUSELEAVE:

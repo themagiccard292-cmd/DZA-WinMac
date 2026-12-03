@@ -70,6 +70,21 @@ internal sealed partial class ShellApp
             Add("window-visible", _glass.IsWindowVisible, $"bounds={_glass.WindowBounds}");
             Add("frames-rendered", _glass.FramesRendered > 0, $"frames={_glass.FramesRendered}");
             Add("adapter", true, $"{_glass.AdapterName} software={_glass.IsSoftwareRendering}");
+
+            // Real Dock: entries from the pinned defaults + running apps, and real icons pulled from the shell.
+            var winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            var notepadIcon = DZA.Platform.Win32.Shell.IconExtractor.Extract(Path.Combine(winDir, "notepad.exe"), 128);
+            var explorerIcon = DZA.Platform.Win32.Shell.IconExtractor.Extract(Path.Combine(winDir, "explorer.exe"), 128);
+            Add("icon-extract", notepadIcon is { Length: 128 * 128 * 4 } && explorerIcon is { Length: 128 * 128 * 4 } && notepadIcon.Any(b => b != 0),
+                $"notepad={(notepadIcon?.Length ?? 0)} bytes, explorer={(explorerIcon?.Length ?? 0)} bytes");
+            for (var i = 0; i < 20 && _glass.DockIconsLoaded == 0; i++)
+            {
+                await Task.Delay(250).ConfigureAwait(false);
+            }
+            Add("dock-entries", _glass.DockEntries >= 1, $"entries={_glass.DockEntries} running={_glass.DockRunning} icons-loaded={_glass.DockIconsLoaded}");
+            Add("dock-icons-loaded", _glass.DockIconsLoaded >= 1, $"icons-loaded={_glass.DockIconsLoaded} of {_glass.DockEntries}");
+            var runningNow = DZA.Platform.Win32.Shell.WindowEnumerator.RunningApps();
+            Add("running-apps-snapshot", true, $"{runningNow.Count} apps with windows: {string.Join(", ", runningNow.Select(a => a.Name).Take(6))}");
             var hidden = (taskbar.GetState() & 1) != 0;
             Add("taskbar-hidden-or-degraded", true, $"autohide flag now={(hidden ? "on" : "off")} (state 0x{taskbar.GetState():X}); watchdog-armed={_watchdog.IsArmed}");
             if (_glass.WindowBounds is { } b)
